@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Screen Destroyer — Pixel Eaters &amp; Space Arsenal</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #141c32;
+      --text: #e6edf8;
+      --muted: #8b9bb8;
+      --accent: #5ec8ff;
+      --accent2: #a78bfa;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background:
+        radial-gradient(ellipse 80% 50% at 20% 0%, rgba(80,120,255,0.18), transparent),
+        radial-gradient(ellipse 60% 40% at 90% 10%, rgba(180,80,255,0.12), transparent),
+        var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      line-height: 1.55;
+    }
+    .wrap { max-width: 880px; margin: 0 auto; padding: 48px 20px 120px; }
+    h1 {
+      font-size: clamp(1.8rem, 4vw, 2.6rem);
+      margin: 0 0 8px;
+      letter-spacing: -0.02em;
+      background: linear-gradient(90deg, #fff, var(--accent), var(--accent2));
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
+    }
+    .tagline { color: var(--muted); font-size: 1.1rem; margin-bottom: 28px; }
+    .hero-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 40px; }
+    .btn {
+      appearance: none; border: none; cursor: pointer;
+      font: 700 15px/1 system-ui, sans-serif;
+      padding: 14px 22px; border-radius: 12px;
+      transition: transform 0.12s ease, box-shadow 0.12s ease;
+    }
+    .btn:hover { transform: translateY(-2px); }
+    .btn-primary {
+      background: linear-gradient(135deg, #3b82f6, #8b5cf6);
+      color: #fff;
+      box-shadow: 0 8px 28px rgba(80,100,255,0.35);
+    }
+    .btn-ghost {
+      background: rgba(255,255,255,0.06);
+      color: var(--text);
+      border: 1px solid rgba(255,255,255,0.15);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 14px;
+      margin: 24px 0 36px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid rgba(255,255,255,0.08);
+      border-radius: 14px;
+      padding: 16px;
+    }
+    .card .ico { font-size: 1.6rem; margin-bottom: 6px; }
+    .card h3 { margin: 0 0 6px; font-size: 0.95rem; }
+    .card p { margin: 0; font-size: 0.85rem; color: var(--muted); }
+    section { margin-bottom: 36px; }
+    h2 { font-size: 1.25rem; margin: 0 0 12px; }
+    pre {
+      background: #0a0e18;
+      border: 1px solid rgba(255,255,255,0.1);
+      border-radius: 12px;
+      padding: 16px 18px;
+      overflow-x: auto;
+      font-size: 13px;
+      color: #b8e0ff;
+    }
+    code { font-family: ui-monospace, Consolas, monospace; }
+    .fake-site {
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid rgba(255,255,255,0.1);
+      background: #fff;
+      color: #222;
+      margin-top: 12px;
+    }
+    .fake-nav {
+      background: #1e3a5f;
+      color: #fff;
+      padding: 14px 18px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-weight: 700;
+    }
+    .fake-nav span { opacity: 0.7; font-weight: 500; font-size: 13px; }
+    .fake-body { padding: 24px; display: grid; gap: 16px; grid-template-columns: 2fr 1fr; }
+    .fake-body article h3 { margin: 0 0 8px; color: #0f2744; }
+    .fake-body p { margin: 0; color: #445; font-size: 14px; }
+    .fake-side {
+      background: #f0f4fa;
+      border-radius: 10px;
+      padding: 14px;
+      font-size: 13px;
+      color: #456;
+    }
+    .photo {
+      height: 120px;
+      border-radius: 10px;
+      background:
+        linear-gradient(135deg, #74b9ff 0%, #a29bfe 40%, #fd79a8 100%);
+      margin-bottom: 12px;
+    }
+    footer {
+      color: var(--muted);
+      font-size: 13px;
+      border-top: 1px solid rgba(255,255,255,0.08);
+      padding-top: 20px;
+    }
+    @media (max-width: 600px) {
+      .fake-body { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Screen Destroyer</h1>
+    <p class="tagline">
+      Classic desktop chaos, rebuilt for the web — ants, bombs, stamps, lasers, black holes, and a full space arsenal.
+      Paint the page black. Embed it on any site.
+    </p>
+
+    <div class="hero-actions">
+      <button class="btn btn-primary" id="launch" type="button">💥 Launch Destroyer</button>
+      <button class="btn btn-ghost" id="launch-ants" type="button">🐜 Start with Ants</button>
+      <button class="btn btn-ghost" id="launch-space" type="button">☄️ Space Arsenal</button>
+    </div>
+
+    <section>
+      <h2>Arsenal</h2>
+      <div class="grid" id="arsenal"></div>
+    </section>
+
+    <section>
+      <h2>Demo “website” to destroy</h2>
+      <p style="color:var(--muted);margin:0 0 8px;font-size:14px;">
+        Launch the destroyer and watch these pixels disappear under ants, bombs, and orbital beams.
+      </p>
+      <div class="fake-site">
+        <div class="fake-nav">
+          <div>Nebula News</div>
+          <span>space · tech · chaos</span>
+        </div>
+        <div class="fake-body">
+          <article>
+            <div class="photo"></div>
+            <h3>Local website survives until you press the button</h3>
+            <p>
+              This is sample content so you have something colorful to obliterate.
+              Headlines, sidebars, gradients — all fair game for pixel eaters.
+              Deploy termites, drop a nuke, stamp a UFO, call a meteor.
+              Victory triggers when the screen is ~97% black.
+            </p>
+          </article>
+          <aside class="fake-side">
+            <strong>Trending</strong>
+            <p style="margin:8px 0 0">• Ant colonies online</p>
+            <p style="margin:4px 0 0">• Black-hole fashion</p>
+            <p style="margin:4px 0 0">• Orbital beam reviews</p>
+            <p style="margin:4px 0 0">• How to embed chaos</p>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <h2>Add to any site</h2>
+      <pre><code>&lt;script src="https://your-cdn/screen-destroyer.js"&gt;&lt;/script&gt;
+&lt;script&gt;
+  // Floating button
+  ScreenDestroyer.mountButton({ position: 'bottom-right' });
+
+  // Or launch from your own UI
+  document.querySelector('#chaos').onclick = () =&gt; {
+    ScreenDestroyer.launch({ startTool: 'ants', sound: true });
+  };
+&lt;/script&gt;</code></pre>
+    </section>
+
+    <footer>
+      Screen Destroyer v1.3 · grey aliens · better fire/meteor · ant & gun SFX · random hammer
+    </footer>
+  </div>
+
+  <script src="dist/screen-destroyer.js"></script>
+  <script>
+    const arsenal = document.getElementById("arsenal");
+    ScreenDestroyer.tools.forEach((t) => {
+      const d = document.createElement("div");
+      d.className = "card";
+      d.innerHTML = `<div class="ico">${t.icon}</div><h3>${t.name}</h3><p>Key <code>${t.hotkey}</code></p>`;
+      arsenal.appendChild(d);
+    });
+
+    document.getElementById("launch").onclick = () =>
+      ScreenDestroyer.launch({ startTool: "eraser" });
+
+    document.getElementById("launch-ants").onclick = () =>
+      ScreenDestroyer.launch({ startTool: "ants" });
+
+    document.getElementById("launch-space").onclick = () =>
+      ScreenDestroyer.launch({ startTool: "meteor" });
+
+    // Optional: also show floating launcher
+    ScreenDestroyer.mountButton({
+      label: "💥 Destroy",
+      position: "bottom-right",
+    });
+  </script>
+</body>
+</html>
