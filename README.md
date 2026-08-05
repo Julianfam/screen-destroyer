@@ -4,12 +4,19 @@ Classic **pixel-eater / desktop-destroyer** entertainment, rebuilt as an **embed
 
 Spawn ants, drop bombs, stamp space shapes, call meteors and black holes — keep going until the screen is black.
 
-## Quick start (demo)
+## Live
+
+| | |
+|--|--|
+| **Demo** | https://screen-destroyer.vercel.app |
+| **GitHub** | https://github.com/Julianfam/screen-destroyer |
+| **Library (CDN)** | https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@main/dist/screen-destroyer.js |
+
+## Quick start (local)
 
 Open `index.html` in a browser (double-click or serve the folder).
 
 ```bash
-# optional local server
 npx --yes serve .
 ```
 
@@ -17,10 +24,8 @@ Click **Launch Destroyer** and pick tools from the bottom toolbar.
 
 ## Embed on another site
 
-Copy `dist/screen-destroyer.js` to your host/CDN, then:
-
 ```html
-<script src="/path/to/screen-destroyer.js"></script>
+<script src="https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@main/dist/screen-destroyer.js"></script>
 <script>
   // A) Floating launcher button
   ScreenDestroyer.mountButton({
