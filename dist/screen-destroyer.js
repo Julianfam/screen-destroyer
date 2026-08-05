@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.4.0";
+  const VERSION = "1.5.0";
   const Z = 2147483000;
 
   // ─── Tools (full arsenal) ─────────────────────────────────────────
@@ -29,7 +29,8 @@
     { id: "satellite", name: "Orbital Beam",icon: "🛰️",  hotkey: "y", hint: "Satellite laser from above" },
     { id: "worm",      name: "Pixel Worm",  icon: "🐛",  hotkey: "u", hint: "Deploy 1 worm — grows as it eats" },
     { id: "shockwave", name: "Shockwave",   icon: "💥",  hotkey: "i", hint: "Expanding ring blast" },
-    { id: "optimus",   name: "T-800",       icon: "🤖",  hotkey: "o", hint: "Terminator — walks & shoots" },
+    { id: "optimus",   name: "T-800",       icon: "🤖",  hotkey: "o", hint: "Terminator — tank & shoots" },
+    { id: "warrior",   name: "Swordman",    icon: "⚔️",  hotkey: "p", hint: "Human warrior — sword melee" },
   ];
 
   // Sample files in /Sound (relative to page or options.soundBase)
@@ -85,8 +86,12 @@
   let glassPanes = []; // persistent window damage overlays
   let flameJets = []; // directional flamethrower stream particles
   let projectiles = []; // alien lasers + T-800 rounds
-  let sfxCache = {};
+  let sfxCache = {}; // HTMLAudio prototypes
+  let sfxBuffers = {}; // decoded AudioBuffers (Web Audio)
   let sfxLastPlay = {};
+  let sfxLoading = {};
+  let flameNodes = null;
+  let audioUnlocked = false;
 
   // ─── Public API ───────────────────────────────────────────────────
   const API = {
@@ -119,6 +124,7 @@
     setTool(id) {
       if (TOOLS.some((t) => t.id === id)) {
         if (tool === "chainsaw" && id !== "chainsaw") stopChainsawHum();
+        if (tool === "flame" && id !== "flame") stopFlameHum();
         tool = id;
         refreshToolbar();
       }
@@ -224,6 +230,7 @@
     flameJets = [];
     projectiles = [];
     stopChainsawHum();
+    stopFlameHum();
     coverage = null;
     if (typeof options.onExit === "function") {
       try {
@@ -484,6 +491,9 @@
         hue: 100 + Math.random() * 40,
         scale: 0.95 + Math.random() * 0.3,
         huntRange: 420,
+        hp: 1,
+        maxHp: 1,
+        damage: 1,
       };
     } else if (k === "worm") {
       base = {
@@ -495,16 +505,38 @@
         segments: 8 + Math.floor(Math.random() * 3),
         food: 0,
         maxSegments: 64,
+        hp: 3,
+        maxHp: 3,
       };
     } else if (k === "optimus") {
+      // T-800 tank — strong vs aliens (one-shot lasers, heavy HP)
       base = {
-        speed: 1.15 + Math.random() * 0.2,
+        speed: 1.7 + Math.random() * 0.3,
         eatSize: 0,
-        hitR: 20,
-        scale: 1.25,
+        hitR: 24,
+        scale: 1.4,
         attackCooldown: 0,
+        shootCooldown: 0,
         huntRange: 9999,
         stepPhase: 0,
+        hp: 30,
+        maxHp: 30,
+        damage: 8,
+        armor: 0.5, // half laser damage
+      };
+    } else if (k === "warrior") {
+      base = {
+        speed: 1.4 + Math.random() * 0.25,
+        eatSize: 0,
+        hitR: 16,
+        scale: 1.15,
+        swingCooldown: 0,
+        huntRange: 9999,
+        stepPhase: 0,
+        hp: 10,
+        maxHp: 10,
+        damage: 4,
+        slashT: 0,
       };
     } else {
       base = {
@@ -513,6 +545,8 @@
         hitR: 9,
         scale: 0.85 + Math.random() * 0.4,
         tint: Math.random() < 0.25 ? "#3a1810" : "#1a0e08",
+        hp: 1,
+        maxHp: 1,
       };
     }
 
@@ -524,7 +558,7 @@
       turn: (Math.random() - 0.5) * 0.04,
       age: 0,
       history: [],
-      state: k === "optimus" || k === "swarm" ? "hunt" : "walk",
+      state: k === "optimus" || k === "swarm" || k === "warrior" ? "hunt" : "walk",
       pauseTimer: 0,
       nibbleCooldown: 0,
       lastBiteAge: -99,
@@ -532,6 +566,27 @@
       legPhase: Math.random() * Math.PI * 2,
       ...base,
     });
+  }
+
+  /** Deal damage; returns true if killed */
+  function damageAgent(a, dmg, cause) {
+    if (!a) return false;
+    let d = dmg;
+    // T-800 armor vs lasers / projectiles
+    if (a.kind === "optimus" && a.armor && (cause === "laser" || cause === "slash")) {
+      d = Math.max(0.5, d * a.armor);
+    }
+    a.hp = (a.hp != null ? a.hp : 1) - d;
+    a.hurtFlash = 8;
+    // knockback
+    const kb = a.kind === "optimus" ? 4 : 10;
+    a.x += (Math.random() - 0.5) * kb;
+    a.y += (Math.random() - 0.5) * kb;
+    if (a.hp <= 0) {
+      removeAgentRef(a, cause || "blast");
+      return true;
+    }
+    return false;
   }
 
   function lerpAngle(a, b, t) {
@@ -575,7 +630,7 @@
         "#000"
       );
     }
-    if (a.age - a.lastBiteAge > 14) {
+    if (a.age - a.lastBiteAge > 4) {
       a.lastBiteAge = a.age;
       soundBite(a.kind);
     }
@@ -618,41 +673,134 @@
       a.bob += 0.08;
       a.legPhase += a.state === "walk" || a.state === "hunt" ? 0.18 : 0.04;
 
-      // ── T-800 Terminator: walks & shoots prey ──
+      if (a.hurtFlash) a.hurtFlash--;
+
+      // ── T-800 Terminator: heavy tank — shreds aliens ──
       if (a.kind === "optimus") {
         a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
-        a.stepPhase = (a.stepPhase || 0) + 0.22;
+        a.stepPhase = (a.stepPhase || 0) + 0.28;
         const prey = findNearestAgent(
           a,
           (p) => p.kind === "ant" || p.kind === "swarm" || p.kind === "worm"
         );
         if (prey) {
           const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
-          a.angle = lerpAngle(a.angle, desired, 0.16);
+          a.angle = lerpAngle(a.angle, desired, 0.28);
           a.state = "hunt";
-          // advance while firing — never just stands still
-          const walk = prey.dist > 70 ? a.speed : a.speed * 0.45;
+          // close the gap hard on aliens
+          const chase = prey.agent.kind === "swarm" ? 1.35 : 1.15;
+          const walk = prey.dist > 40 ? a.speed * chase : a.speed * 0.65;
           a.x += Math.cos(a.angle) * walk;
           a.y += Math.sin(a.angle) * walk;
-          if (a.shootCooldown <= 0 && prey.dist < 340) {
-            a.shootCooldown = 7 + Math.floor(Math.random() * 5);
-            const spread = (Math.random() - 0.5) * 0.1;
-            const ang = a.angle + spread;
-            const mx = a.x + Math.cos(a.angle) * 16;
-            const my = a.y + Math.sin(a.angle) * 16;
-            spawnProjectile(mx, my, ang, "t800", "optimus");
-            playSfx("machinegun", { volume: 0.42, minGap: 55 });
-            paintCircle(mx, my, 2, "#000");
+          // longer range, tighter bursts vs aliens
+          const range = prey.agent.kind === "swarm" ? 480 : 400;
+          if (a.shootCooldown <= 0 && prey.dist < range) {
+            a.burstLeft = a.burstLeft > 0 ? a.burstLeft - 1 : 5;
+            if (a.burstLeft > 0) {
+              a.shootCooldown = 2;
+            } else {
+              a.shootCooldown = 7;
+              a.burstLeft = 0;
+            }
+            const rounds = prey.agent.kind === "swarm" ? 3 : 2;
+            for (let b = 0; b < rounds; b++) {
+              const spread = (Math.random() - 0.5) * (prey.agent.kind === "swarm" ? 0.06 : 0.12);
+              const ang = a.angle + spread;
+              const mx = a.x + Math.cos(a.angle) * 18;
+              const my = a.y + Math.sin(a.angle) * 18;
+              spawnProjectile(mx, my, ang, "t800", "optimus", a.damage || 8);
+            }
+            soundMachineGun();
+            paintCircle(
+              a.x + Math.cos(a.angle) * 20,
+              a.y + Math.sin(a.angle) * 20,
+              3,
+              "#000"
+            );
           }
-          // melee if almost on top
-          if (prey.dist < 22 && a.shootCooldown <= 2) {
-            removeAgentRef(prey.agent, "robot");
-            playSfx("machinegun", { volume: 0.5, minGap: 40 });
-            paintCircle(prey.agent.x, prey.agent.y, 8, "#000");
+          if (prey.dist < 30) {
+            damageAgent(prey.agent, (a.damage || 8) + 2, "robot");
+            paintCircle(prey.agent.x, prey.agent.y, 12, "#000");
+            soundRobotPunch();
           }
         } else {
           a.state = "walk";
           if (Math.random() < 0.02) a.turn = (Math.random() - 0.5) * 0.08;
+          a.angle += a.turn || 0;
+          a.x += Math.cos(a.angle) * a.speed * 0.55;
+          a.y += Math.sin(a.angle) * a.speed * 0.55;
+        }
+        clampAgentBounds(a, w, h);
+        continue;
+      }
+
+      // ── Sword warrior: human melee ──
+      if (a.kind === "warrior") {
+        a.swingCooldown = Math.max(0, (a.swingCooldown || 0) - 1);
+        if (a.slashT > 0) a.slashT--;
+        a.stepPhase = (a.stepPhase || 0) + 0.24;
+        const prey = findNearestAgent(
+          a,
+          (p) =>
+            p.kind === "swarm" ||
+            p.kind === "worm" ||
+            p.kind === "ant" ||
+            p.kind === "optimus"
+        );
+        if (prey) {
+          const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.18);
+          a.state = "hunt";
+          a.x += Math.cos(a.angle) * a.speed;
+          a.y += Math.sin(a.angle) * a.speed;
+          if (prey.dist < 42 && a.swingCooldown <= 0) {
+            a.swingCooldown = 12;
+            a.slashT = 12;
+            soundSword();
+            // arc slash damage
+            const slashR = 48;
+            for (let j = agents.length - 1; j >= 0; j--) {
+              const t = agents[j];
+              if (t === a) continue;
+              if (
+                t.kind !== "swarm" &&
+                t.kind !== "worm" &&
+                t.kind !== "ant" &&
+                t.kind !== "optimus"
+              ) {
+                continue;
+              }
+              const d = Math.hypot(t.x - a.x, t.y - a.y);
+              if (d > slashR) continue;
+              let angTo = Math.atan2(t.y - a.y, t.x - a.x);
+              let da = angTo - a.angle;
+              while (da > Math.PI) da -= Math.PI * 2;
+              while (da < -Math.PI) da += Math.PI * 2;
+              if (Math.abs(da) < 1.25) {
+                // extra damage vs aliens
+                const dmg =
+                  (a.damage || 4) + (t.kind === "swarm" ? 2 : 0);
+                damageAgent(t, dmg, "slash");
+                paintLine(a.x, a.y, t.x, t.y, 2.5, "#000");
+              }
+            }
+            // sword trail paint
+            const sa = a.angle - 0.9;
+            const ea = a.angle + 0.9;
+            for (let s = 0; s < 6; s++) {
+              const t = s / 5;
+              const ang = sa + (ea - sa) * t;
+              paintCircle(
+                a.x + Math.cos(ang) * 28,
+                a.y + Math.sin(ang) * 28,
+                2,
+                "#000"
+              );
+            }
+          }
+        } else {
+          a.state = "walk";
+          if (Math.random() < 0.02) a.turn = (Math.random() - 0.5) * 0.1;
           a.angle += a.turn || 0;
           a.x += Math.cos(a.angle) * a.speed * 0.5;
           a.y += Math.sin(a.angle) * a.speed * 0.5;
@@ -666,13 +814,16 @@
         a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
         const prey = findNearestAgent(
           a,
-          (p) => p.kind === "ant" || p.kind === "worm" || p.kind === "optimus"
+          (p) =>
+            p.kind === "ant" ||
+            p.kind === "worm" ||
+            p.kind === "optimus" ||
+            p.kind === "warrior"
         );
         if (prey && prey.dist < (a.huntRange || 480)) {
           const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
           a.angle = lerpAngle(a.angle, desired, 0.12);
           a.state = "hunt";
-          // keep mid range for laser
           if (prey.dist > 140) {
             a.x += Math.cos(a.angle) * a.speed;
             a.y += Math.sin(a.angle) * a.speed;
@@ -680,17 +831,20 @@
             a.x -= Math.cos(a.angle) * a.speed * 0.5;
             a.y -= Math.sin(a.angle) * a.speed * 0.5;
           } else {
-            // strafe
             a.x += Math.cos(a.angle + Math.PI / 2) * a.speed * 0.35 * (a.age % 40 < 20 ? 1 : -1);
             a.y += Math.sin(a.angle + Math.PI / 2) * a.speed * 0.35 * (a.age % 40 < 20 ? 1 : -1);
           }
-          if (a.shootCooldown <= 0 && prey.dist < 300) {
-            a.shootCooldown = 22 + Math.floor(Math.random() * 18);
-            const ang = a.angle + (Math.random() - 0.5) * 0.06;
+          // much slower / weaker vs T-800 tank
+          const vsTank = prey.agent.kind === "optimus";
+          if (a.shootCooldown <= 0 && prey.dist < (vsTank ? 240 : 300)) {
+            a.shootCooldown = vsTank
+              ? 48 + Math.floor(Math.random() * 24)
+              : 26 + Math.floor(Math.random() * 16);
+            const ang = a.angle + (Math.random() - 0.5) * (vsTank ? 0.18 : 0.06);
             const mx = a.x + Math.cos(a.angle) * 14;
             const my = a.y + Math.sin(a.angle) * 14;
-            spawnProjectile(mx, my, ang, "alien", "swarm");
-            playSfx("laser", { volume: 0.38, minGap: 70 });
+            spawnProjectile(mx, my, ang, "alien", "swarm", vsTank ? 0.5 : 1);
+            playSfx("laser", { volume: 0.5, minGap: 50, maxMs: 220 }) || playLaserSynth();
           }
         } else {
           a.state = "walk";
@@ -868,7 +1022,8 @@
 
   function spawnDeath(a, cause) {
     const bits = [];
-    const n = a.kind === "worm" ? 12 : a.kind === "optimus" ? 14 : 7;
+    const n =
+      a.kind === "worm" ? 12 : a.kind === "optimus" ? 14 : a.kind === "warrior" ? 10 : 7;
     for (let i = 0; i < n; i++) {
       const ang = Math.random() * Math.PI * 2;
       const sp = 0.8 + Math.random() * 2.5;
@@ -894,7 +1049,7 @@
     });
 
     // permanent blood / goo marks
-    if (a.kind === "ant") {
+    if (a.kind === "ant" || a.kind === "warrior") {
       paintBloodSplat(a.x, a.y, "ant");
     } else if (a.kind === "swarm" || a.kind === "worm") {
       paintBloodSplat(a.x, a.y, a.kind);
@@ -938,7 +1093,8 @@
         const bf = Math.max(0, b.life / 20);
         if (d.kind === "swarm") f.fillStyle = "rgba(160,170,180," + bf + ")";
         else if (d.kind === "worm") f.fillStyle = "rgba(60,140,70," + bf + ")";
-        else if (d.kind === "ant") f.fillStyle = "rgba(180,10,20," + bf + ")";
+        else if (d.kind === "ant" || d.kind === "warrior")
+          f.fillStyle = "rgba(180,10,20," + bf + ")";
         else if (d.kind === "optimus") f.fillStyle = "rgba(180,40,40," + bf + ")";
         else f.fillStyle = "rgba(40,20,12," + bf + ")";
         f.beginPath();
@@ -1305,23 +1461,165 @@
     f.arc(3.1, -16.4, 0.4, 0, Math.PI * 2);
     f.fill();
 
+    // HP bar for tank
+    if (a.maxHp && a.hp < a.maxHp) {
+      f.fillStyle = "rgba(0,0,0,0.5)";
+      f.fillRect(-10, -28, 20, 3);
+      f.fillStyle = "#f33";
+      f.fillRect(-10, -28, 20 * Math.max(0, a.hp / a.maxHp), 3);
+    }
+    if (a.hurtFlash > 0) {
+      f.fillStyle = "rgba(255,80,80,0.25)";
+      f.beginPath();
+      f.arc(0, 0, 18, 0, Math.PI * 2);
+      f.fill();
+    }
+    f.restore();
+  }
+
+  function drawDetailedWarrior(f, a) {
+    const s = (a.scale || 1) * 1.15;
+    const step = Math.sin(a.stepPhase || a.legPhase) * 2.8;
+    const slash = a.slashT || 0;
+    f.save();
+    f.translate(a.x, a.y);
+    f.rotate(a.angle);
+    f.scale(s, s);
+
+    f.fillStyle = "rgba(0,0,0,0.3)";
+    f.beginPath();
+    f.ellipse(0, 11, 10, 3, 0, 0, Math.PI * 2);
+    f.fill();
+
+    // legs
+    f.fillStyle = "#3a4a6a";
+    f.fillRect(-5, 3, 3.5, 10 + step);
+    f.fillRect(1.5, 3, 3.5, 10 - step);
+    f.fillStyle = "#222";
+    f.fillRect(-5, 11 + step, 3.5, 2);
+    f.fillRect(1.5, 11 - step, 3.5, 2);
+
+    // tunic / chainmail
+    const body = f.createLinearGradient(-8, -10, 8, 8);
+    body.addColorStop(0, "#6a7a9a");
+    body.addColorStop(0.5, "#4a5a7a");
+    body.addColorStop(1, "#2a3a55");
+    f.fillStyle = body;
+    f.beginPath();
+    f.moveTo(-8, -8);
+    f.lineTo(8, -8);
+    f.lineTo(7, 7);
+    f.lineTo(-7, 7);
+    f.closePath();
+    f.fill();
+    // belt
+    f.fillStyle = "#8a5a20";
+    f.fillRect(-7, 1, 14, 2.5);
+    f.fillStyle = "#d4af37";
+    f.fillRect(-1.5, 0.5, 3, 3.5);
+
+    // head
+    f.fillStyle = "#e0b898";
+    f.beginPath();
+    f.arc(0, -13, 5.5, 0, Math.PI * 2);
+    f.fill();
+    // hair
+    f.fillStyle = "#3a2818";
+    f.beginPath();
+    f.ellipse(0, -16, 5.2, 3.5, 0, Math.PI, 0);
+    f.fill();
+    // eyes
+    f.fillStyle = "#222";
+    f.beginPath();
+    f.arc(-2, -13, 0.8, 0, Math.PI * 2);
+    f.arc(2, -13, 0.8, 0, Math.PI * 2);
+    f.fill();
+
+    // shield arm (rear)
+    f.fillStyle = "#c0c8d0";
+    f.beginPath();
+    f.ellipse(-10, 0, 5, 6.5, 0.2, 0, Math.PI * 2);
+    f.fill();
+    f.strokeStyle = "#8a9098";
+    f.lineWidth = 1;
+    f.stroke();
+    f.fillStyle = "#c41212";
+    f.beginPath();
+    f.moveTo(-10, -4);
+    f.lineTo(-8, 0);
+    f.lineTo(-10, 4);
+    f.lineTo(-12, 0);
+    f.closePath();
+    f.fill();
+
+    // sword arm
+    const swing = slash > 0 ? (1 - slash / 10) * 1.4 - 0.4 : 0.15;
+    f.save();
+    f.translate(6, -2);
+    f.rotate(swing);
+    // arm
+    f.fillStyle = "#e0b898";
+    f.fillRect(0, -1.5, 8, 3);
+    // hilt
+    f.fillStyle = "#5a3a18";
+    f.fillRect(7, -2.5, 3, 5);
+    f.fillStyle = "#d4af37";
+    f.fillRect(6, -4, 5, 1.5);
+    f.fillRect(6, 2.5, 5, 1.5);
+    // blade
+    const bladeG = f.createLinearGradient(10, 0, 32, 0);
+    bladeG.addColorStop(0, "#e8eef5");
+    bladeG.addColorStop(0.5, "#a8b4c4");
+    bladeG.addColorStop(1, "#f0f4f8");
+    f.fillStyle = bladeG;
+    f.beginPath();
+    f.moveTo(10, -1.8);
+    f.lineTo(30, -0.6);
+    f.lineTo(32, 0);
+    f.lineTo(30, 0.6);
+    f.lineTo(10, 1.8);
+    f.closePath();
+    f.fill();
+    // slash arc glow
+    if (slash > 0) {
+      f.strokeStyle = "rgba(255,255,200," + (slash / 10) * 0.7 + ")";
+      f.lineWidth = 2;
+      f.beginPath();
+      f.arc(0, 0, 28, -0.8, 0.8);
+      f.stroke();
+    }
+    f.restore();
+
+    if (a.maxHp && a.hp < a.maxHp) {
+      f.fillStyle = "rgba(0,0,0,0.5)";
+      f.fillRect(-9, -24, 18, 3);
+      f.fillStyle = "#4af";
+      f.fillRect(-9, -24, 18 * Math.max(0, a.hp / a.maxHp), 3);
+    }
+    if (a.hurtFlash > 0) {
+      f.fillStyle = "rgba(255,255,255,0.3)";
+      f.beginPath();
+      f.arc(0, 0, 14, 0, Math.PI * 2);
+      f.fill();
+    }
     f.restore();
   }
 
   // ─── Projectiles (alien laser + T-800 rounds) ─────────────────────
-  function spawnProjectile(x, y, angle, kind, ownerKind) {
-    const speed = kind === "alien" ? 7.2 : 10.5;
+  function spawnProjectile(x, y, angle, kind, ownerKind, damage) {
+    const speed = kind === "alien" ? 6.8 : 14;
     projectiles.push({
       x,
       y,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
-      life: kind === "alien" ? 50 : 42,
+      life: kind === "alien" ? 48 : 55,
       kind,
       ownerKind: ownerKind || kind,
-      r: kind === "alien" ? 3.5 : 2.5,
+      r: kind === "alien" ? 3.2 : 4.5,
+      damage: damage != null ? damage : kind === "t800" ? 8 : 1,
     });
-    if (projectiles.length > 180) projectiles.splice(0, projectiles.length - 180);
+    if (projectiles.length > 280) projectiles.splice(0, projectiles.length - 280);
   }
 
   function updateProjectiles() {
@@ -1340,15 +1638,22 @@
         if (!a) continue;
         if (p.kind === "alien" && a.kind === "swarm") continue;
         if (p.kind === "t800" && a.kind === "optimus") continue;
-        if (p.kind === "alien" && a.kind !== "ant" && a.kind !== "worm" && a.kind !== "optimus") {
+        if (
+          p.kind === "alien" &&
+          a.kind !== "ant" &&
+          a.kind !== "worm" &&
+          a.kind !== "optimus" &&
+          a.kind !== "warrior"
+        ) {
           continue;
         }
         if (p.kind === "t800" && a.kind !== "ant" && a.kind !== "swarm" && a.kind !== "worm") {
           continue;
         }
-        if (Math.hypot(a.x - p.x, a.y - p.y) <= (a.hitR || 8) + p.r) {
-          removeAgentRef(a, p.kind === "alien" ? "laser" : "blast");
-          paintCircle(p.x, p.y, 5, "#000");
+        const hitPad = p.kind === "t800" ? 4 : 0;
+        if (Math.hypot(a.x - p.x, a.y - p.y) <= (a.hitR || 8) + p.r + hitPad) {
+          damageAgent(a, p.damage || 1, p.kind === "alien" ? "laser" : "blast");
+          paintCircle(p.x, p.y, p.kind === "t800" ? 7 : 5, "#000");
           hit = true;
           break;
         }
@@ -1482,6 +1787,7 @@
       if (a.kind === "swarm") drawDetailedAlien(fxCtx, a);
       else if (a.kind === "worm") drawDetailedWorm(fxCtx, a);
       else if (a.kind === "optimus") drawDetailedOptimus(fxCtx, a);
+      else if (a.kind === "warrior") drawDetailedWarrior(fxCtx, a);
       else drawDetailedAnt(fxCtx, a);
     }
 
@@ -1784,9 +2090,10 @@
       update(e) {
         if (e.t === fuse) {
           explode(e.x, e.y, 70 + Math.random() * 40, 1, { fire: true, fireCount: 3, cause: "blast" });
-          if (!playSfx("bomb", { volume: 0.7, minGap: 30 })) {
-            beep(80, 0.15, "sawtooth", 0.08);
-          }
+          // synth always, sample layered when ready
+          beep(70, 0.18, "sawtooth", 0.1);
+          beep(40, 0.25, "triangle", 0.08);
+          playSfx("bomb", { volume: 0.8, minGap: 30 });
           e.done = true;
         }
       },
@@ -1855,9 +2162,9 @@
       update(e) {
         if (e.t < 60) return;
         if (e.t === 60) {
-          if (!playSfx("nuclear", { volume: 0.75, minGap: 200 })) {
-            beep(40, 0.4, "sawtooth", 0.12);
-          }
+          beep(35, 0.5, "sawtooth", 0.14);
+          beep(55, 0.35, "triangle", 0.1);
+          playSfx("nuclear", { volume: 0.85, minGap: 200 });
         }
         const p = (e.t - 60) / 40;
         if (p <= 1) {
@@ -2592,10 +2899,13 @@
     if (e.button !== 0) return;
     canvas.setPointerCapture(e.pointerId);
     pointerDown = true;
+    // unlock Web Audio on every gesture (browsers mute until resume)
+    ensureAudio();
     const p = pos(e);
     lastX = p.x;
     lastY = p.y;
     if (tool === "chainsaw") startChainsawHum();
+    if (tool === "flame") startFlameHum();
     applyToolClick(p.x, p.y, true);
   }
 
@@ -2609,6 +2919,7 @@
   function onPointerUp(e) {
     pointerDown = false;
     stopChainsawHum();
+    stopFlameHum();
     try {
       canvas.releasePointerCapture(e.pointerId);
     } catch (_) {}
@@ -2639,9 +2950,10 @@
       case "laser":
         paintCircle(x, y, 4, "#000");
         killAgentsInRadius(x, y, 12, "cut");
-        playSfx("laser", { volume: 0.4, minGap: 60, maxMs: 200 });
+        if (!playSfx("laser", { volume: 0.5, minGap: 50, maxMs: 220 })) playLaserSynth();
         break;
       case "flame":
+        startFlameHum();
         flameBurst(x, y, lastX, lastY);
         break;
       case "meteor":
@@ -2683,8 +2995,12 @@
         break;
       case "optimus":
         spawnAnt(x, y, "optimus");
-        playSfx("machinegun", { volume: 0.35, minGap: 100, maxMs: 150 });
+        soundMachineGun();
         soundRobotDeploy();
+        break;
+      case "warrior":
+        spawnAnt(x, y, "warrior");
+        soundSword();
         break;
     }
   }
@@ -2702,12 +3018,13 @@
         paintLine(x0, y0, x1, y1, 5, "#000");
         paintSoft(x1, y1, 10, 0.5);
         killAgentsAlongLine(x0, y0, x1, y1, 10, "cut");
-        playSfx("laser", { volume: 0.35, minGap: 70, maxMs: 180 });
+        if (!playSfx("laser", { volume: 0.4, minGap: 55, maxMs: 200 })) playLaserSynth();
         if (Math.random() < 0.12) {
           spawnFire(x1, y1, { intensity: 0.5, life: 30 + Math.random() * 25, radius: 12, spread: false });
         }
         break;
       case "flame":
+        startFlameHum();
         flameBurst(x1, y1, x0, y0);
         break;
       case "chainsaw":
@@ -2761,7 +3078,9 @@
     if (now - lastFlameSpawn > 55) {
       lastFlameSpawn = now;
       spawnFireCone(x, y, ang, 1);
-      if (Math.random() < 0.35) beep(180 + Math.random() * 80, 0.03, "sawtooth", 0.02);
+      // ensure hum is running + crackle pops
+      startFlameHum();
+      soundFlameCrackle();
     } else {
       // still kill + short-lived sparks between spawns
       killAgentsInRadius(x, y, 24 + brush * 0.4, "fire");
@@ -2930,6 +3249,7 @@
     flameJets = [];
     projectiles = [];
     stopChainsawHum();
+    stopFlameHum();
     if (coverage) {
       coverage.fill(0);
       coveredCount = 0;
@@ -2970,12 +3290,18 @@
     }
   }
 
-  // ─── Audio (Sound/ samples + synth fallback) ──────────────────────
+  // ─── Audio (Sound/ samples via Web Audio + synth fallback) ────────
   function ensureAudio() {
     if (!options.sound) return null;
     try {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (audioCtx.state === "suspended") audioCtx.resume();
+      if (audioCtx.state === "suspended") {
+        audioCtx.resume().then(function () {
+          audioUnlocked = true;
+        }).catch(function () {});
+      } else {
+        audioUnlocked = true;
+      }
       return audioCtx;
     } catch (_) {
       return null;
@@ -2992,12 +3318,10 @@
       for (let i = scripts.length - 1; i >= 0; i--) {
         const src = scripts[i].src || "";
         if (/screen-destroyer(\.min)?\.js/i.test(src)) {
-          // dist/screen-destroyer.js → ../Sound/
           const u = new URL(src, window.location.href);
           u.pathname = u.pathname.replace(/[^/]+$/, "");
-          // if script is in /dist/, Sound is sibling of dist
           if (/\/dist\/?$/i.test(u.pathname)) {
-            u.pathname = u.pathname.replace(/\/dist\/?$/, "/Sound/");
+            u.pathname = u.pathname.replace(/\/dist\/?$/i, "/Sound/");
           } else {
             u.pathname = u.pathname.replace(/\/?$/, "/") + "Sound/";
           }
@@ -3005,7 +3329,6 @@
         }
       }
     } catch (_) {}
-    // page-relative (demo index.html next to Sound/)
     try {
       return new URL("Sound/", window.location.href).href;
     } catch (_) {
@@ -3013,64 +3336,148 @@
     }
   }
 
-  function preloadSfx() {
-    if (!options.sound) return;
-    const base = detectSoundBase();
-    Object.keys(SFX_FILES).forEach((key) => {
-      try {
-        const a = new Audio(base + SFX_FILES[key]);
-        a.preload = "auto";
-        a.volume = 0.01;
-        sfxCache[key] = a;
-        // kick load (ignore autoplay block)
-        a.load();
-      } catch (_) {}
-    });
+  function loadSfxBuffer(key) {
+    if (sfxBuffers[key] || sfxLoading[key] || !SFX_FILES[key]) return;
+    sfxLoading[key] = true;
+    const url = detectSoundBase() + SFX_FILES[key];
+    const ac = ensureAudio();
+    // HTMLAudio fallback preload
+    try {
+      const a = new Audio(url);
+      a.preload = "auto";
+      a.crossOrigin = "anonymous";
+      sfxCache[key] = a;
+      a.load();
+    } catch (_) {}
+    if (!ac || !window.fetch) {
+      sfxLoading[key] = false;
+      return;
+    }
+    fetch(url, { mode: "cors" })
+      .then(function (r) {
+        if (!r.ok) throw new Error("sfx " + key);
+        return r.arrayBuffer();
+      })
+      .then(function (buf) {
+        return ac.decodeAudioData(buf.slice(0));
+      })
+      .then(function (decoded) {
+        sfxBuffers[key] = decoded;
+        sfxLoading[key] = false;
+      })
+      .catch(function () {
+        sfxLoading[key] = false;
+      });
   }
 
-  /**
-   * Play a sample from Sound/. Returns true if sample started.
-   * opts: volume, minGap (ms), maxMs (clip length), rate
-   */
-  function playSfx(key, opts) {
-    if (!options.sound) return false;
-    const file = SFX_FILES[key];
-    if (!file) return false;
-    const o = opts || {};
-    const minGap = o.minGap != null ? o.minGap : 40;
-    const now = performance.now();
-    if (sfxLastPlay[key] != null && now - sfxLastPlay[key] < minGap) return true;
-    sfxLastPlay[key] = now;
+  function preloadSfx() {
+    if (!options.sound) return;
+    ensureAudio();
+    Object.keys(SFX_FILES).forEach(loadSfxBuffer);
+  }
+
+  function playBuffer(buf, o) {
+    const ac = ensureAudio();
+    if (!ac || !buf) return false;
     try {
-      ensureAudio();
-      const base = detectSoundBase();
-      let proto = sfxCache[key];
-      if (!proto) {
-        proto = new Audio(base + file);
-        proto.preload = "auto";
-        sfxCache[key] = proto;
-      }
-      const clip = proto.cloneNode();
-      clip.volume = o.volume != null ? o.volume : 0.5;
-      if (o.rate) clip.playbackRate = o.rate;
-      try {
-        clip.currentTime = 0;
-      } catch (_) {}
-      const p = clip.play();
-      if (p && p.catch) p.catch(function () {});
-      // antbite.wav can be a long sample — cut short
-      const maxMs = o.maxMs != null ? o.maxMs : key === "antbite" ? 280 : 0;
-      if (maxMs > 0) {
-        setTimeout(function () {
-          try {
-            clip.pause();
-          } catch (_) {}
-        }, maxMs);
-      }
+      const src = ac.createBufferSource();
+      src.buffer = buf;
+      if (o.rate) src.playbackRate.value = o.rate;
+      const g = ac.createGain();
+      const vol = o.volume != null ? o.volume : 0.55;
+      g.gain.value = vol;
+      src.connect(g);
+      g.connect(ac.destination);
+      const offset = o.offset || 0;
+      const dur = o.duration || Math.min(buf.duration - offset, o.maxSec || buf.duration);
+      src.start(0, offset, Math.max(0.05, dur));
       return true;
     } catch (_) {
       return false;
     }
+  }
+
+  /**
+   * Play sample. Returns true ONLY if a decoded buffer was scheduled.
+   * HTMLAudio is best-effort and returns false so synth fallbacks always fire
+   * until Web Audio buffers finish loading (critical for ants / gun / laser).
+   */
+  function playSfx(key, opts) {
+    if (!options.sound) return false;
+    if (!SFX_FILES[key]) return false;
+    const o = opts || {};
+    const minGap = o.minGap != null ? o.minGap : 40;
+    const now = performance.now();
+    if (sfxLastPlay[key] != null && now - sfxLastPlay[key] < minGap) {
+      return true; // throttled — already played for real recently
+    }
+
+    ensureAudio();
+    if (!sfxBuffers[key] && !sfxLoading[key]) loadSfxBuffer(key);
+
+    // Prefer decoded Web Audio buffer (reliable)
+    if (sfxBuffers[key]) {
+      const maxSec =
+        o.maxMs != null
+          ? o.maxMs / 1000
+          : key === "antbite"
+            ? 0.28
+            : key === "machinegun"
+              ? 0.18
+              : key === "laser"
+                ? 0.22
+                : key === "bomb"
+                  ? 1.2
+                  : key === "nuclear"
+                    ? 2.5
+                    : 1;
+      const ok = playBuffer(sfxBuffers[key], {
+        volume: o.volume != null ? o.volume : 0.65,
+        rate: o.rate,
+        maxSec: maxSec,
+        offset: o.offset != null ? o.offset : key === "antbite" ? 0.01 : 0,
+      });
+      if (ok) sfxLastPlay[key] = now;
+      return ok;
+    }
+
+    // HTMLAudio fallback — fire-and-forget, do NOT block synth fallbacks
+    try {
+      const base = detectSoundBase();
+      const url = base + SFX_FILES[key];
+      const clip = new Audio(url);
+      clip.volume = Math.min(1, o.volume != null ? o.volume : 0.65);
+      if (o.rate) {
+        try {
+          clip.playbackRate = o.rate;
+        } catch (_) {}
+      }
+      const p = clip.play();
+      if (p && p.then) {
+        p.then(function () {
+          sfxLastPlay[key] = performance.now();
+        }).catch(function () {});
+      }
+      const maxMs =
+        o.maxMs != null
+          ? o.maxMs
+          : key === "antbite"
+            ? 280
+            : key === "machinegun"
+              ? 180
+              : key === "laser"
+                ? 200
+                : 0;
+      if (maxMs > 0) {
+        setTimeout(function () {
+          try {
+            clip.pause();
+            clip.src = "";
+          } catch (_) {}
+        }, maxMs);
+      }
+    } catch (_) {}
+    return false;
   }
 
   function beep(freq, dur, type, gain) {
@@ -3098,12 +3505,193 @@
     return buf;
   }
 
-  /** Bite sounds — ants use Sound/antbite.wav */
+  function playAntBiteSynth() {
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      const t = ac.currentTime;
+      const pitch = 0.85 + Math.random() * 0.4;
+      // loud crunch noise (always audible even without samples)
+      const n = ac.createBufferSource();
+      n.buffer = makeNoiseBuffer(ac, 0.08);
+      const bp = ac.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 1000 * pitch;
+      bp.Q.value = 2.2;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.32, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+      n.connect(bp);
+      bp.connect(g);
+      g.connect(ac.destination);
+      n.start(t);
+      n.stop(t + 0.08);
+      // mandible click + body thud
+      beep(1600 * pitch, 0.03, "square", 0.08);
+      beep(110 * pitch, 0.05, "triangle", 0.07);
+      beep(70 * pitch, 0.04, "sine", 0.05);
+    } catch (_) {}
+  }
+
+  function playLaserSynth() {
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      const t = ac.currentTime;
+      const o = ac.createOscillator();
+      o.type = "sawtooth";
+      o.frequency.setValueAtTime(1600, t);
+      o.frequency.exponentialRampToValueAtTime(220, t + 0.14);
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.14, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.15);
+      o.connect(g);
+      g.connect(ac.destination);
+      o.start(t);
+      o.stop(t + 0.16);
+      // bright zap
+      beep(2200, 0.02, "square", 0.05);
+    } catch (_) {}
+  }
+
+  function soundSword() {
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      const t = ac.currentTime;
+      // whoosh noise
+      const n = ac.createBufferSource();
+      n.buffer = makeNoiseBuffer(ac, 0.12);
+      const bp = ac.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime(800, t);
+      bp.frequency.exponentialRampToValueAtTime(2400, t + 0.08);
+      bp.Q.value = 1.2;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.18, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+      n.connect(bp);
+      bp.connect(g);
+      g.connect(ac.destination);
+      n.start(t);
+      n.stop(t + 0.13);
+      // metal clang
+      beep(2200 + Math.random() * 400, 0.04, "triangle", 0.06);
+      beep(900, 0.06, "sine", 0.04);
+    } catch (_) {}
+  }
+
+  function startFlameHum() {
+    if (!options.sound) return;
+    if (flameNodes) return;
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      // whooshing noise (main flame)
+      const noise = ac.createBufferSource();
+      noise.buffer = makeNoiseBuffer(ac, 1.5);
+      noise.loop = true;
+      const bp = ac.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 420;
+      bp.Q.value = 0.45;
+      const lp = ac.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.value = 1400;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, ac.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.28, ac.currentTime + 0.06);
+      // low roar
+      const o = ac.createOscillator();
+      o.type = "sawtooth";
+      o.frequency.value = 48;
+      const og = ac.createGain();
+      og.gain.setValueAtTime(0.0001, ac.currentTime);
+      og.gain.exponentialRampToValueAtTime(0.07, ac.currentTime + 0.06);
+      // mid hiss
+      const o2 = ac.createOscillator();
+      o2.type = "triangle";
+      o2.frequency.value = 110;
+      const o2g = ac.createGain();
+      o2g.gain.value = 0.025;
+      noise.connect(bp);
+      bp.connect(lp);
+      lp.connect(g);
+      g.connect(ac.destination);
+      o.connect(og);
+      og.connect(ac.destination);
+      o2.connect(o2g);
+      o2g.connect(ac.destination);
+      noise.start();
+      o.start();
+      o2.start();
+      flameNodes = { noise: noise, o: o, o2: o2, g: g, og: og, o2g: o2g };
+    } catch (_) {
+      flameNodes = null;
+    }
+  }
+
+  function stopFlameHum() {
+    if (!flameNodes) return;
+    try {
+      const ac = audioCtx;
+      const n = flameNodes;
+      const t = ac ? ac.currentTime : 0;
+      if (ac && n.g) {
+        n.g.gain.cancelScheduledValues(t);
+        n.g.gain.setValueAtTime(Math.max(0.0001, n.g.gain.value || 0.01), t);
+        n.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      }
+      if (ac && n.og) {
+        n.og.gain.cancelScheduledValues(t);
+        n.og.gain.setValueAtTime(Math.max(0.0001, n.og.gain.value || 0.01), t);
+        n.og.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      }
+      const stopAt = t + 0.15;
+      if (n.noise) n.noise.stop(stopAt);
+      if (n.o) n.o.stop(stopAt);
+      if (n.o2) n.o2.stop(stopAt);
+    } catch (_) {}
+    flameNodes = null;
+  }
+
+  /** Short crackle pops while flamethrower sprays */
+  function soundFlameCrackle() {
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      const t = ac.currentTime;
+      const n = ac.createBufferSource();
+      n.buffer = makeNoiseBuffer(ac, 0.05);
+      const bp = ac.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 900 + Math.random() * 1600;
+      bp.Q.value = 1.4;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.18 + Math.random() * 0.1, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.05);
+      n.connect(bp);
+      bp.connect(g);
+      g.connect(ac.destination);
+      n.start(t);
+      n.stop(t + 0.055);
+      beep(180 + Math.random() * 80, 0.03, "sawtooth", 0.04);
+    } catch (_) {}
+  }
+
+  /** Bite sounds — ants ALWAYS synth (sample layered if ready) */
   function soundBite(kind) {
     if (kind === "ant" || !kind) {
-      if (playSfx("antbite", { volume: 0.55, minGap: 100, maxMs: 260, rate: 0.95 + Math.random() * 0.15 })) {
-        return;
-      }
+      playAntBiteSynth();
+      // layer sample if buffer ready; never silence the synth path
+      playSfx("antbite", {
+        volume: 0.85,
+        minGap: 55,
+        maxMs: 300,
+        rate: 0.9 + Math.random() * 0.25,
+      });
+      return;
     }
     const ac = ensureAudio();
     if (!ac) return;
@@ -3116,14 +3704,14 @@
         f.type = "lowpass";
         f.frequency.value = 500 + Math.random() * 200;
         const g = ac.createGain();
-        g.gain.setValueAtTime(0.1, t);
+        g.gain.setValueAtTime(0.16, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.08);
         src.connect(f);
         f.connect(g);
         g.connect(ac.destination);
         src.start(t);
         src.stop(t + 0.09);
-        beep(140 + Math.random() * 40, 0.05, "sine", 0.03);
+        beep(140 + Math.random() * 40, 0.05, "sine", 0.05);
       } else if (kind === "worm") {
         const src = ac.createBufferSource();
         src.buffer = makeNoiseBuffer(ac, 0.06);
@@ -3131,55 +3719,42 @@
         f.type = "lowpass";
         f.frequency.value = 400;
         const g = ac.createGain();
-        g.gain.setValueAtTime(0.12, t);
+        g.gain.setValueAtTime(0.18, t);
         g.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
         src.connect(f);
         f.connect(g);
         g.connect(ac.destination);
         src.start(t);
         src.stop(t + 0.08);
-        beep(120, 0.03, "sine", 0.03);
-      } else {
-        beep(900 + Math.random() * 300, 0.03, "square", 0.03);
+        beep(120, 0.03, "sine", 0.05);
       }
     } catch (_) {}
   }
 
-  /** Machine gun — prefers Sound/machinegun.wav */
+  /** Machine gun — synth always, sample layered when ready */
   function soundMachineGun() {
-    if (playSfx("machinegun", { volume: 0.48, minGap: 50, maxMs: 180 })) return;
+    const used = playSfx("machinegun", { volume: 0.6, minGap: 40, maxMs: 180 });
     const ac = ensureAudio();
     if (!ac) return;
     try {
       const t = ac.currentTime;
-      const pitch = 0.92 + Math.random() * 0.18;
+      const pitch = 0.9 + Math.random() * 0.22;
       const crack = ac.createBufferSource();
-      crack.buffer = makeNoiseBuffer(ac, 0.05);
+      crack.buffer = makeNoiseBuffer(ac, 0.045);
       const hp = ac.createBiquadFilter();
       hp.type = "highpass";
-      hp.frequency.value = 2500 * pitch;
+      hp.frequency.value = 2000 * pitch;
       const cg = ac.createGain();
-      cg.gain.setValueAtTime(0.22, t);
-      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.035);
+      // always punchy; slightly quieter if sample also played
+      cg.gain.setValueAtTime(used ? 0.12 : 0.28, t);
+      cg.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
       crack.connect(hp);
       hp.connect(cg);
       cg.connect(ac.destination);
       crack.start(t);
       crack.stop(t + 0.05);
-      const body = ac.createBufferSource();
-      body.buffer = makeNoiseBuffer(ac, 0.1);
-      const bp = ac.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.value = (220 + Math.random() * 120) * pitch;
-      bp.Q.value = 0.9;
-      const bg = ac.createGain();
-      bg.gain.setValueAtTime(0.32, t);
-      bg.gain.exponentialRampToValueAtTime(0.001, t + 0.085);
-      body.connect(bp);
-      bp.connect(bg);
-      bg.connect(ac.destination);
-      body.start(t);
-      body.stop(t + 0.1);
+      beep(65 * pitch, 0.045, "triangle", used ? 0.05 : 0.1);
+      beep(40 * pitch, 0.03, "sine", used ? 0.03 : 0.06);
     } catch (_) {}
   }
 
