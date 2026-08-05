@@ -193,12 +193,24 @@
     </section>
 
     <footer>
-      Screen Destroyer v1.3 · grey aliens · better fire/meteor · ant & gun SFX · random hammer
+      Screen Destroyer v1.4 · T-800 · alien lasers · Sound/ samples · faster worms
     </footer>
   </div>
 
   <script src="dist/screen-destroyer.js"></script>
   <script>
+    // Local folder Sound/ or CDN when hosted
+    const SOUND_BASE =
+      /localhost|127\.0\.0\.1|file:/.test(location.origin + location.protocol)
+        ? "Sound/"
+        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@main/Sound/";
+
+    function launchSD(extra) {
+      return ScreenDestroyer.launch(
+        Object.assign({ sound: true, soundBase: SOUND_BASE }, extra || {})
+      );
+    }
+
     const arsenal = document.getElementById("arsenal");
     ScreenDestroyer.tools.forEach((t) => {
       const d = document.createElement("div");
@@ -208,18 +220,18 @@
     });
 
     document.getElementById("launch").onclick = () =>
-      ScreenDestroyer.launch({ startTool: "eraser" });
+      launchSD({ startTool: "eraser" });
 
     document.getElementById("launch-ants").onclick = () =>
-      ScreenDestroyer.launch({ startTool: "ants" });
+      launchSD({ startTool: "ants" });
 
     document.getElementById("launch-space").onclick = () =>
-      ScreenDestroyer.launch({ startTool: "meteor" });
+      launchSD({ startTool: "meteor" });
 
-    // Optional: also show floating launcher
     ScreenDestroyer.mountButton({
       label: "💥 Destroy",
       position: "bottom-right",
+      launchOptions: { sound: true, soundBase: SOUND_BASE },
     });
   </script>
 </body>
