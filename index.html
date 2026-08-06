@@ -193,7 +193,7 @@
     </section>
 
     <footer>
-      Screen Destroyer v1.7 · UFO triangular tractor beam (3s) · M1151 Humvee
+      Screen Destroyer v1.7.1 · optimized flamethrower · UFO tractor beam
     </footer>
   </div>
 
@@ -204,7 +204,7 @@
       var s = document.createElement("script");
       s.src = local
         ? "dist/screen-destroyer.js"
-        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@42f0880/dist/screen-destroyer.js";
+        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@9d55d8b/dist/screen-destroyer.js";
       s.onload = function () {
         window.__sdBoot && window.__sdBoot();
       };
@@ -216,7 +216,7 @@
     const SOUND_BASE =
       /localhost|127\.0\.0\.1|file:/.test(location.origin + location.protocol)
         ? "Sound/"
-        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@42f0880/Sound/";
+        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@9d55d8b/Sound/";
 
     window.__sdBoot = function () {
       function launchSD(extra) {
