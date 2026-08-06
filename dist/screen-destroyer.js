@@ -33,7 +33,7 @@
     { id: "laser",     name: "Laser",       icon: "🔴",  hotkey: "6", hint: "Drag a burning beam" },
     { id: "flame",     name: "Flamethrower",icon: "🔥",  hotkey: "7", hint: "Chaotic flame gun — aim with mouse" },
     { id: "ice",       name: "Ice Thrower", icon: "❄️",  hotkey: "a", hint: "Frost spray — freezes ~10s" },
-    { id: "meteor",    name: "Meteor",      icon: "☄️",  hotkey: "8", hint: "Impact + burning fire" },
+    { id: "meteor",    name: "Meteor",      icon: "☄️",  hotkey: "8", hint: "Lateral star meteor — bounce, push & burn" },
     { id: "blackhole", name: "Black Hole",  icon: "🕳️",  hotkey: "9", hint: "Spiral that swallows pixels" },
     { id: "nuke",      name: "Nuke",        icon: "☢️",  hotkey: "0", hint: "Big delayed blast" },
     { id: "plasma",    name: "Plasma",      icon: "🟣",  hotkey: "q", hint: "Expanding energy blob" },
@@ -5149,164 +5149,310 @@
     addEffect(eff);
   }
 
-  function placeMeteor(x, y) {
-    const startY = -50 - Math.random() * 40;
-    const startX = x + (Math.random() > 0.5 ? -160 - Math.random() * 80 : 160 + Math.random() * 80);
-    const flight = 36 + Math.floor(Math.random() * 12);
-    const rockSpin = Math.random() * Math.PI * 2;
+  /**
+   * Lateral shooting-star meteor: flies in from the side, bounces,
+   * shoves agents, and leaves them burning.
+   */
+  function placeMeteor(tx, ty) {
+    const W = window.innerWidth;
+    const H = window.innerHeight;
+    const fromLeft = Math.random() > 0.5;
+    // very lateral entry — far off-screen side, only a bit above target
+    let mx = fromLeft ? -140 - Math.random() * 120 : W + 140 + Math.random() * 120;
+    let my = Math.max(30, ty - 30 - Math.random() * 90);
+    const dx0 = tx - mx;
+    const dy0 = ty - my;
+    const dist0 = Math.hypot(dx0, dy0) || 1;
+    const speed0 = 16 + Math.random() * 5;
+    // strong horizontal bias
+    let vx = (dx0 / dist0) * speed0 * 1.45;
+    let vy = (dy0 / dist0) * speed0 * 0.55;
+    let spin = Math.random() * Math.PI * 2;
+    let bounces = 0;
+    const maxBounces = 3;
+    let flying = true;
+    let settleT = 0;
     const trail = [];
+    const sparks = [];
     const debris = [];
-    let impactPhase = 0;
-    let impacted = false;
+    const groundY = Math.min(H - 20, ty + 8);
+    const starR = 13 + Math.random() * 4;
+
     soundCometWhoosh();
+
+    function meteorPushBurn(cx, cy, force) {
+      const R = 70 + force * 40;
+      // shove + burn agents
+      for (let i = 0; i < agents.length; i++) {
+        const a = agents[i];
+        if (!a) continue;
+        const d = Math.hypot(a.x - cx, a.y - cy);
+        if (d < R + (a.hitR || 8)) {
+          const ang = Math.atan2(a.y - cy, a.x - cx) || Math.random() * Math.PI * 2;
+          const push = (1 - d / R) * (18 + force * 22);
+          a.x += Math.cos(ang) * push;
+          a.y += Math.sin(ang) * push;
+          a.hurtFlash = 10;
+          applyBurn(a, { hitDmg: 0.35 * force, duration: 140 + force * 40 });
+          damageAgent(a, 1.2 * force, "blast");
+        }
+      }
+      // scorch + fire
+      paintCircle(cx, cy, 22 + force * 14, "#000");
+      paintSoft(cx, cy, 40 + force * 20, 0.55);
+      markCovered(cx, cy, R * 0.7);
+      const nFire = 4 + Math.floor(force * 5);
+      for (let i = 0; i < nFire; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const d = Math.random() * R * 0.7;
+        spawnFire(cx + Math.cos(a) * d, cy + Math.sin(a) * d, {
+          intensity: 0.9 + Math.random() * 0.7 * force,
+          life: 90 + Math.floor(Math.random() * 100),
+          radius: 16 + Math.random() * 18,
+          spread: Math.random() < 0.45,
+          soft: true,
+        });
+      }
+      spawnFlameJet(cx, cy, -Math.PI / 2 + (Math.random() - 0.5) * 0.8, 0.9 * force);
+      // shock debris
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const sp = 3 + Math.random() * 7 * force;
+        debris.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(a) * sp,
+          vy: Math.sin(a) * sp - 3,
+          r: 2 + Math.random() * 4,
+          life: 25 + Math.random() * 20,
+          rot: Math.random() * Math.PI,
+        });
+      }
+    }
+
+    function drawStar(f, r, points) {
+      // classic multi-point shooting star
+      f.beginPath();
+      for (let i = 0; i < points * 2; i++) {
+        const rr = i % 2 === 0 ? r : r * 0.4;
+        const a = (i / (points * 2)) * Math.PI * 2 - Math.PI / 2;
+        const px = Math.cos(a) * rr;
+        const py = Math.sin(a) * rr;
+        if (i === 0) f.moveTo(px, py);
+        else f.lineTo(px, py);
+      }
+      f.closePath();
+      f.fill();
+    }
 
     const eff = {
       t: 0,
-      x: startX,
-      y: startY,
       update(e) {
-        if (!impacted) {
-          const p = Math.min(1, e.t / flight);
-          // ease-in fall
-          const ep = p * p;
-          e.x = startX + (x - startX) * ep;
-          e.y = startY + (y - startY) * ep;
-          trail.push({ x: e.x, y: e.y, life: 18, r: 6 + Math.random() * 10 });
-          if (trail.length > 28) trail.shift();
-          for (const t of trail) t.life--;
-          // heat streak on canvas
-          paintSoft(e.x, e.y, 10, 0.4);
-          if (p >= 1) {
-            impacted = true;
-            impactPhase = 0;
+        e.t++;
+        if (flying) {
+          mx += vx;
+          my += vy;
+          vy += 0.42; // gravity
+          spin += 0.18 + Math.hypot(vx, vy) * 0.008;
+          e.x = mx;
+          e.y = my;
+
+          trail.push({
+            x: mx,
+            y: my,
+            life: 22,
+            r: 8 + Math.random() * 12,
+            vx: -vx * 0.15,
+            vy: -vy * 0.15,
+          });
+          if (trail.length > 36) trail.shift();
+          for (let i = trail.length - 1; i >= 0; i--) {
+            trail[i].life--;
+            trail[i].x += trail[i].vx || 0;
+            trail[i].y += trail[i].vy || 0;
+            if (trail[i].life <= 0) trail.splice(i, 1);
+          }
+          // sparkle trail
+          if (e.t % 2 === 0) {
+            sparks.push({
+              x: mx + (Math.random() - 0.5) * 16,
+              y: my + (Math.random() - 0.5) * 16,
+              vx: -vx * 0.2 + (Math.random() - 0.5) * 2,
+              vy: -vy * 0.2 + (Math.random() - 0.5) * 2,
+              life: 12 + Math.random() * 10,
+              r: 1.5 + Math.random() * 2.5,
+            });
+          }
+          for (let i = sparks.length - 1; i >= 0; i--) {
+            sparks[i].x += sparks[i].vx;
+            sparks[i].y += sparks[i].vy;
+            sparks[i].life--;
+            if (sparks[i].life <= 0) sparks.splice(i, 1);
+          }
+
+          paintSoft(mx, my, 12, 0.45);
+          // light burn while flying past
+          if (e.t % 3 === 0) burnAgentsInRadius(mx, my, 28, 0.15);
+
+          // bounce on ground
+          if (my >= groundY && vy > 0) {
+            my = groundY;
+            const force = Math.min(1.4, 0.55 + Math.hypot(vx, vy) / 22);
             soundCometImpact();
-            explode(x, y, 55, 1.2, { fire: true, fireCount: 8, cause: "blast" });
-            paintCircle(x, y, 35, "#000");
-            ctx.beginPath();
-            ctx.strokeStyle = "#000";
-            ctx.lineWidth = 10;
-            ctx.arc(x, y, 48, 0, Math.PI * 2);
-            ctx.stroke();
-            markCovered(x, y, 55);
-            for (let i = 0; i < 12; i++) {
-              const a = (i / 12) * Math.PI * 2 + Math.random() * 0.3;
-              const d = 18 + Math.random() * 48;
-              spawnFire(x + Math.cos(a) * d, y + Math.sin(a) * d, {
-                intensity: 1 + Math.random() * 0.7,
-                life: 150 + Math.floor(Math.random() * 110),
-                radius: 22 + Math.random() * 20,
-                spread: true,
-              });
-            }
-            // flying rock debris
-            for (let i = 0; i < 18; i++) {
-              const a = Math.random() * Math.PI * 2;
-              const sp = 2 + Math.random() * 6;
-              debris.push({
-                x: x,
-                y: y,
-                vx: Math.cos(a) * sp,
-                vy: Math.sin(a) * sp - 2,
-                r: 2 + Math.random() * 5,
-                life: 30 + Math.random() * 25,
-                rot: Math.random() * Math.PI,
-              });
+            meteorPushBurn(mx, my, force);
+            // bounce
+            bounces++;
+            vy = -Math.abs(vy) * (0.62 - bounces * 0.08);
+            vx *= 0.78;
+            // slight random kick sideways
+            vx += (Math.random() - 0.5) * 3;
+            spawnFlameJet(mx, my, Math.atan2(vy, vx), 1.1);
+            if (bounces >= maxBounces || Math.abs(vy) < 2.8) {
+              flying = false;
+              settleT = 0;
+              explode(mx, my, 48, 1.1, { fire: true, fireCount: 7, cause: "blast" });
+              paintCircle(mx, my, 30, "#000");
+              markCovered(mx, my, 50);
             }
           }
+          // soft bounce off screen sides while still energetic
+          if ((mx < 10 && vx < 0) || (mx > W - 10 && vx > 0)) {
+            vx *= -0.55;
+            mx = Math.max(10, Math.min(W - 10, mx));
+          }
+          if (e.t > 220) {
+            flying = false;
+            settleT = 40;
+          }
         } else {
-          impactPhase++;
+          settleT++;
           for (const d of debris) {
             d.x += d.vx;
             d.y += d.vy;
-            d.vy += 0.25;
+            d.vy += 0.28;
             d.life--;
-            d.rot += 0.2;
+            d.rot += 0.22;
           }
-          // secondary fire jets from crater
-          if (impactPhase < 12 && impactPhase % 2 === 0) {
-            const a = Math.random() * Math.PI * 2;
-            spawnFlameJet(x, y, a, 0.8);
+          if (settleT < 14 && settleT % 2 === 0) {
+            spawnFlameJet(mx, my, -Math.PI / 2 + (Math.random() - 0.5), 0.7);
           }
-          if (impactPhase > 45) e.done = true;
+          if (settleT > 50) e.done = true;
         }
       },
       draw(f) {
-        // smoke / fire trail
+        // fire / plasma trail
         for (let i = 0; i < trail.length; i++) {
           const t = trail[i];
           if (t.life <= 0) continue;
-          const a = t.life / 18;
-          const g = f.createRadialGradient(t.x, t.y, 0, t.x, t.y, t.r * a * 1.4);
-          g.addColorStop(0, "rgba(255,220,80," + 0.55 * a + ")");
-          g.addColorStop(0.4, "rgba(255,80,10," + 0.35 * a + ")");
-          g.addColorStop(1, "rgba(40,40,40,0)");
+          const a = t.life / 22;
+          const g = f.createRadialGradient(t.x, t.y, 0, t.x, t.y, t.r * a * 1.6);
+          g.addColorStop(0, "rgba(255,255,220," + 0.7 * a + ")");
+          g.addColorStop(0.25, "rgba(255,200,60," + 0.55 * a + ")");
+          g.addColorStop(0.55, "rgba(255,80,20," + 0.35 * a + ")");
+          g.addColorStop(1, "rgba(40,20,10,0)");
           f.fillStyle = g;
           f.beginPath();
-          f.arc(t.x, t.y, t.r * a * 1.4, 0, Math.PI * 2);
+          f.arc(t.x, t.y, t.r * a * 1.6, 0, Math.PI * 2);
+          f.fill();
+        }
+        // sparkles
+        for (const s of sparks) {
+          if (s.life <= 0) continue;
+          const a = s.life / 16;
+          f.fillStyle = "rgba(255,255,200," + a + ")";
+          f.beginPath();
+          f.arc(s.x, s.y, s.r * a, 0, Math.PI * 2);
           f.fill();
         }
 
-        if (!impacted) {
+        if (flying) {
           f.save();
-          f.translate(eff.x, eff.y);
-          const ang = Math.atan2(y - startY, x - startX);
-          f.rotate(ang + rockSpin + eff.t * 0.12);
-          // fire corona
-          for (let i = 5; i >= 0; i--) {
-            f.fillStyle = "rgba(255," + (80 + i * 25) + ",20," + (0.12 + i * 0.06) + ")";
+          f.translate(mx, my);
+          const moveAng = Math.atan2(vy, vx);
+          // elongated fire tail opposite velocity
+          f.rotate(moveAng);
+          for (let i = 6; i >= 0; i--) {
+            const g = f.createRadialGradient(-10 - i * 9, 0, 0, -10 - i * 9, 0, 12 + i * 4);
+            g.addColorStop(0, "rgba(255,255,200," + (0.55 - i * 0.06) + ")");
+            g.addColorStop(0.4, "rgba(255,140,30," + (0.4 - i * 0.05) + ")");
+            g.addColorStop(1, "rgba(255,40,0,0)");
+            f.fillStyle = g;
             f.beginPath();
-            f.ellipse(-8 - i * 7, 0, 14 + i * 5, 6 + i * 2, 0, 0, Math.PI * 2);
+            f.ellipse(-12 - i * 10, 0, 16 + i * 5, 5 + i * 1.8, 0, 0, Math.PI * 2);
             f.fill();
           }
-          // rocky body
-          f.fillStyle = "#5a4a3a";
+          f.rotate(-moveAng);
+          f.rotate(spin);
+          // outer glow
+          const corona = f.createRadialGradient(0, 0, 0, 0, 0, starR * 2.2);
+          corona.addColorStop(0, "rgba(255,255,240,0.95)");
+          corona.addColorStop(0.35, "rgba(255,220,80,0.7)");
+          corona.addColorStop(0.7, "rgba(255,100,20,0.35)");
+          corona.addColorStop(1, "rgba(255,40,0,0)");
+          f.fillStyle = corona;
           f.beginPath();
-          for (let i = 0; i < 8; i++) {
-            const a = (i / 8) * Math.PI * 2;
-            const rr = 10 + ((i * 37) % 5);
-            f[i ? "lineTo" : "moveTo"](Math.cos(a) * rr, Math.sin(a) * rr);
-          }
-          f.closePath();
+          f.arc(0, 0, starR * 2.2, 0, Math.PI * 2);
           f.fill();
-          f.fillStyle = "#8a7a60";
+          // star body
+          f.fillStyle = "#fffef0";
+          f.shadowColor = "#ffaa20";
+          f.shadowBlur = 18;
+          drawStar(f, starR, 5);
+          f.fillStyle = "#ffe060";
+          drawStar(f, starR * 0.72, 5);
+          f.shadowBlur = 0;
+          f.fillStyle = "#fff";
           f.beginPath();
-          f.arc(-2, -2, 4, 0, Math.PI * 2);
+          f.arc(0, 0, starR * 0.35, 0, Math.PI * 2);
           f.fill();
-          f.fillStyle = "#fff8c0";
+          // rocky flecks
+          f.fillStyle = "rgba(90,70,50,0.55)";
           f.beginPath();
-          f.arc(6, 0, 5, 0, Math.PI * 2);
+          f.arc(-3, 2, 3, 0, Math.PI * 2);
+          f.arc(4, -2, 2.2, 0, Math.PI * 2);
           f.fill();
           f.restore();
         } else {
-          // impact flash + shock rings
-          const p = Math.min(1, impactPhase / 20);
-          f.strokeStyle = "rgba(255,200,80," + (0.7 * (1 - p)) + ")";
-          f.lineWidth = 3 + (1 - p) * 6;
+          // bounce / impact rings
+          const p = Math.min(1, settleT / 22);
+          f.strokeStyle = "rgba(255,210,80," + 0.65 * (1 - p) + ")";
+          f.lineWidth = 3 + (1 - p) * 5;
           f.beginPath();
-          f.arc(x, y, 20 + impactPhase * 7, 0, Math.PI * 2);
+          f.arc(mx, my, 16 + settleT * 6, 0, Math.PI * 2);
           f.stroke();
-          f.strokeStyle = "rgba(255,100,30," + (0.4 * (1 - p)) + ")";
+          f.strokeStyle = "rgba(255,100,40," + 0.4 * (1 - p) + ")";
           f.beginPath();
-          f.arc(x, y, 10 + impactPhase * 10, 0, Math.PI * 2);
+          f.arc(mx, my, 8 + settleT * 9, 0, Math.PI * 2);
           f.stroke();
-          // mushroom glow
-          if (impactPhase < 25) {
-            const mg = f.createRadialGradient(x, y, 0, x, y, 40 + impactPhase * 3);
-            mg.addColorStop(0, "rgba(255,240,180," + 0.45 * (1 - impactPhase / 25) + ")");
-            mg.addColorStop(0.4, "rgba(255,120,30," + 0.25 * (1 - impactPhase / 25) + ")");
+          if (settleT < 20) {
+            const mg = f.createRadialGradient(mx, my, 0, mx, my, 50 + settleT * 4);
+            mg.addColorStop(0, "rgba(255,240,180," + 0.4 * (1 - settleT / 20) + ")");
+            mg.addColorStop(0.45, "rgba(255,120,30," + 0.22 * (1 - settleT / 20) + ")");
             mg.addColorStop(1, "rgba(0,0,0,0)");
             f.fillStyle = mg;
             f.beginPath();
-            f.arc(x, y, 40 + impactPhase * 3, 0, Math.PI * 2);
+            f.arc(mx, my, 50 + settleT * 4, 0, Math.PI * 2);
             f.fill();
+          }
+          // embedded glowing star remnant
+          if (settleT < 35) {
+            f.save();
+            f.translate(mx, my);
+            f.rotate(spin);
+            f.globalAlpha = Math.max(0, 1 - settleT / 35);
+            f.fillStyle = "#ffe080";
+            drawStar(f, starR * 0.7, 5);
+            f.restore();
           }
           for (const d of debris) {
             if (d.life <= 0) continue;
             f.save();
             f.translate(d.x, d.y);
             f.rotate(d.rot);
-            f.fillStyle = "rgba(90,70,50," + Math.min(1, d.life / 20) + ")";
+            f.fillStyle = "rgba(100,70,40," + Math.min(1, d.life / 18) + ")";
             f.fillRect(-d.r, -d.r * 0.6, d.r * 2, d.r * 1.2);
+            f.fillStyle = "rgba(255,120,40," + Math.min(0.6, d.life / 25) + ")";
+            f.fillRect(-d.r * 0.4, -d.r * 0.3, d.r, d.r * 0.5);
             f.restore();
           }
         }
