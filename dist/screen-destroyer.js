@@ -4956,11 +4956,16 @@
 
   // ─── Fire system (animated flames + burn damage) ──────────────────
   function spawnFire(x, y, opts) {
+    // cap lingering ground fires so spray doesn't explode particle count
+    if (fires.length >= FIRE_MAX) {
+      fires.splice(0, fires.length - FIRE_MAX + 1);
+    }
     const o = opts || {};
     const intensity = o.intensity == null ? 1 : o.intensity;
     const life = o.life == null ? 100 + Math.floor(Math.random() * 80) : o.life;
     const particles = [];
-    const count = 14 + Math.floor(intensity * 14);
+    // fewer ground particles — additive draw still looks full
+    const count = 5 + Math.floor(intensity * 5);
     for (let i = 0; i < count; i++) {
       particles.push(makeFlameParticle(x, y, intensity, o.ang));
     }
@@ -4978,8 +4983,13 @@
     });
   }
 
+  // ── Flamethrower perf: fewer/larger particles, additive draw, cheap fills ──
+  const FLAME_JET_MAX = 140;
+  const FIRE_MAX = 36;
+  let flamePaintBudget = 0; // shared paint soft budget per frame
+
   function makeFlameParticle(x, y, intensity, ang) {
-    const life = 14 + Math.random() * 26;
+    const life = 12 + Math.random() * 20;
     let vx, vy;
     if (ang != null && isFinite(ang)) {
       const sp = 0.4 + Math.random() * 1.2 * intensity;
@@ -4997,7 +5007,7 @@
       vy,
       life,
       maxLife: life,
-      r: 4 + Math.random() * 9 * intensity,
+      r: 5 + Math.random() * 10 * intensity,
       heat: 0.5 + Math.random() * 0.5,
       wobble: Math.random() * Math.PI * 2,
       tall: 1.2 + Math.random() * 1.6,
@@ -5005,137 +5015,170 @@
   }
 
   function spawnFlameJet(x, y, ang, strength) {
-    // chaotic napalm stream from flamethrower nozzle
-    const n = 20 + Math.floor(strength * 16);
+    // chaotic napalm — fewer, larger blobs (looks dense via additive blend)
+    const room = FLAME_JET_MAX - flameJets.length;
+    if (room <= 0) return;
+    const n = Math.min(room, 8 + Math.floor(strength * 7));
     for (let i = 0; i < n; i++) {
-      const spread = (Math.random() - 0.5) * 1.15 + (Math.random() - 0.5) * 0.4;
-      const speed = 5.5 + Math.random() * 12 * strength;
-      const life = 14 + Math.random() * 28;
-      const kind =
-        Math.random() < 0.2 ? "smoke" : Math.random() < 0.35 ? "ember" : "blob";
+      const spread = (Math.random() - 0.5) * 1.05;
+      const speed = 6 + Math.random() * 11 * strength;
+      const life = 16 + Math.random() * 22;
+      const roll = Math.random();
+      const kind = roll < 0.14 ? "smoke" : roll < 0.38 ? "ember" : "blob";
       flameJets.push({
-        x: x + (Math.random() - 0.5) * 10,
-        y: y + (Math.random() - 0.5) * 10,
-        vx: Math.cos(ang + spread) * speed + (Math.random() - 0.5) * 2.5,
-        vy: Math.sin(ang + spread) * speed + (Math.random() - 0.5) * 2.5,
+        x: x + (Math.random() - 0.5) * 8,
+        y: y + (Math.random() - 0.5) * 8,
+        vx: Math.cos(ang + spread) * speed + (Math.random() - 0.5) * 2,
+        vy: Math.sin(ang + spread) * speed + (Math.random() - 0.5) * 2,
         life,
         maxLife: life,
-        r: kind === "ember" ? 2 + Math.random() * 5 : 6 + Math.random() * 16,
+        r: kind === "ember" ? 2.5 + Math.random() * 4.5 : 8 + Math.random() * 18,
         heat: Math.random(),
         spin: Math.random() * Math.PI * 2,
-        spinV: (Math.random() - 0.5) * 0.4,
+        spinV: (Math.random() - 0.5) * 0.35,
         kind: kind,
         wobble: Math.random() * Math.PI * 2,
       });
     }
-    // wild licks / secondary bursts
-    for (let i = 0; i < 8; i++) {
-      const spread = (Math.random() - 0.5) * 1.4;
-      const speed = 3 + Math.random() * 8;
-      const life = 10 + Math.random() * 16;
+    // a few wild licks near the nozzle
+    const n2 = Math.min(FLAME_JET_MAX - flameJets.length, 3 + Math.floor(strength * 2));
+    for (let i = 0; i < n2; i++) {
+      const spread = (Math.random() - 0.5) * 1.25;
+      const speed = 3.5 + Math.random() * 7;
+      const life = 10 + Math.random() * 14;
       flameJets.push({
-        x: x + Math.cos(ang) * (8 + Math.random() * 20),
-        y: y + Math.sin(ang) * (8 + Math.random() * 20),
+        x: x + Math.cos(ang) * (6 + Math.random() * 16),
+        y: y + Math.sin(ang) * (6 + Math.random() * 16),
         vx: Math.cos(ang + spread) * speed,
-        vy: Math.sin(ang + spread) * speed - Math.random() * 1.5,
+        vy: Math.sin(ang + spread) * speed - Math.random() * 1.2,
         life,
         maxLife: life,
-        r: 4 + Math.random() * 12,
+        r: 6 + Math.random() * 14,
         heat: Math.random(),
         spin: Math.random() * Math.PI * 2,
-        spinV: 0.2,
+        spinV: 0.18,
         kind: "blob",
         wobble: Math.random() * 10,
       });
     }
-    if (flameJets.length > 380) flameJets.splice(0, flameJets.length - 380);
+    if (flameJets.length > FLAME_JET_MAX) {
+      flameJets.splice(0, flameJets.length - FLAME_JET_MAX);
+    }
   }
 
   function updateFlameJets() {
+    flamePaintBudget = 10; // max soft-paint ops from jets this frame
     for (let i = flameJets.length - 1; i >= 0; i--) {
       const p = flameJets[i];
       p.wobble = (p.wobble || 0) + 0.25;
-      // chaotic turbulence
-      p.vx += Math.sin(p.wobble * 1.7 + p.heat * 9) * 0.55;
-      p.vy += Math.cos(p.wobble * 1.3) * 0.45;
+      // chaotic turbulence (sin-based — no extra Math.random every frame)
+      p.vx += Math.sin(p.wobble * 1.7 + p.heat * 9) * 0.5;
+      p.vy += Math.cos(p.wobble * 1.3) * 0.4;
       p.x += p.vx;
       p.y += p.vy;
-      p.vx *= p.kind === "smoke" ? 0.94 : 0.965;
-      p.vy *= p.kind === "smoke" ? 0.94 : 0.965;
-      p.vy -= p.kind === "smoke" ? 0.12 : 0.08; // lift
-      p.vx += (Math.random() - 0.5) * (p.kind === "ember" ? 0.55 : 0.35);
+      const drag = p.kind === "smoke" ? 0.94 : 0.965;
+      p.vx *= drag;
+      p.vy *= drag;
+      p.vy -= p.kind === "smoke" ? 0.12 : 0.08;
+      // cheap jitter only every other frame
+      if ((p.life & 1) === 0) {
+        p.vx += (Math.random() - 0.5) * (p.kind === "ember" ? 0.5 : 0.28);
+      }
       p.life--;
       p.spin += p.spinV || 0.15;
-      if (p.life % 2 === 0 && p.kind !== "smoke") {
-        paintSoft(p.x, p.y, p.r * 0.4, 0.22 + (p.life / p.maxLife) * 0.4);
+      // rarer, budgeted page burn (biggest cost after draw)
+      if (p.kind !== "smoke" && p.life % 5 === 0 && flamePaintBudget > 0) {
+        flamePaintBudget--;
+        paintSoft(p.x, p.y, p.r * 0.35, 0.2 + (p.life / p.maxLife) * 0.35);
       }
-      if (p.life % 4 === 0 && p.kind === "blob") {
-        burnAgentsInRadius(p.x, p.y, p.r * 0.6 + 8, 0.08);
+      if (p.kind === "blob" && p.life % 6 === 0) {
+        burnAgentsInRadius(p.x, p.y, p.r * 0.55 + 8, 0.09);
       }
-      if (p.life <= 0) flameJets.splice(i, 1);
+      if (p.life <= 0) {
+        // swap-remove (avoids O(n) splice shift)
+        flameJets[i] = flameJets[flameJets.length - 1];
+        flameJets.pop();
+      }
     }
   }
 
   function drawFlameJets(f) {
-    for (const p of flameJets) {
-      const t = Math.max(0, p.life / p.maxLife);
-      const ang = Math.atan2(p.vy, p.vx);
-      const r = p.r * (0.35 + t * 1.05);
-      f.save();
-      f.translate(p.x, p.y);
-      f.rotate(ang + Math.sin(p.wobble || 0) * 0.3);
+    if (!flameJets.length) return;
+    // Additive blend = free glow without expensive shadowBlur / multi-stop gradients
+    f.save();
+    f.globalCompositeOperation = "lighter";
+    for (let i = 0; i < flameJets.length; i++) {
+      const p = flameJets[i];
+      const t = p.life / p.maxLife;
+      if (t <= 0.04) continue;
+      const r = p.r * (0.4 + t * 1.0);
+      const ang = Math.atan2(p.vy, p.vx) + Math.sin(p.wobble || 0) * 0.28;
 
       if (p.kind === "smoke") {
-        const g = f.createRadialGradient(0, 0, 0, 0, 0, r * 1.2);
-        g.addColorStop(0, "rgba(60,50,45," + 0.35 * t + ")");
-        g.addColorStop(0.5, "rgba(40,35,30," + 0.2 * t + ")");
-        g.addColorStop(1, "rgba(20,15,10,0)");
-        f.fillStyle = g;
+        // smoke is dark — draw outside additive pass later
+        continue;
+      }
+
+      f.save();
+      f.translate(p.x, p.y);
+      f.rotate(ang);
+
+      if (p.kind === "ember") {
+        // tiny hot spark — solid fill only
+        const a = 0.85 * t;
+        f.fillStyle = "rgba(255," + ((140 + p.heat * 90) | 0) + ",30," + a + ")";
         f.beginPath();
-        f.arc(0, 0, r * 1.2, 0, Math.PI * 2);
+        f.arc(0, 0, Math.max(1.2, r * 0.45 * t), 0, Math.PI * 2);
         f.fill();
-      } else if (p.kind === "ember") {
-        f.fillStyle = "rgba(255," + (120 + p.heat * 100) + ",20," + 0.9 * t + ")";
-        f.shadowColor = "#f40";
-        f.shadowBlur = 8;
-        f.beginPath();
-        f.arc(0, 0, r * 0.5 * t, 0, Math.PI * 2);
-        f.fill();
-        f.shadowBlur = 0;
       } else {
-        // irregular multi-lobe flame tongue
-        const g = f.createRadialGradient(0, 0, 0, 0, 0, r);
-        if (t > 0.55) {
-          g.addColorStop(0, "rgba(255,255,230," + 0.98 * t + ")");
-          g.addColorStop(0.2, "rgba(255,220,50," + 0.9 * t + ")");
-          g.addColorStop(0.5, "rgba(255,100,10," + 0.65 * t + ")");
-          g.addColorStop(0.8, "rgba(255,40,0," + 0.35 * t + ")");
-          g.addColorStop(1, "rgba(80,10,0,0)");
-        } else if (t > 0.28) {
-          g.addColorStop(0, "rgba(255,160,40," + 0.85 * t + ")");
-          g.addColorStop(0.4, "rgba(255,60,0," + 0.55 * t + ")");
-          g.addColorStop(1, "rgba(40,10,0,0)");
-        } else {
-          g.addColorStop(0, "rgba(80,70,60," + 0.45 * t + ")");
-          g.addColorStop(1, "rgba(20,10,5,0)");
-        }
-        f.fillStyle = g;
+        // flame tongue: 1–2 cheap solid ellipses (additive stacks into soft glow)
+        const aCore = 0.55 * t;
+        const aMid = 0.38 * t;
+        const aOuter = 0.22 * t;
+        // outer orange body
+        f.fillStyle = "rgba(255,90,10," + aOuter + ")";
         f.beginPath();
-        f.ellipse(0, 0, r * 1.5, r * (0.45 + Math.sin(p.wobble || 0) * 0.15), 0, 0, Math.PI * 2);
+        f.ellipse(0, 0, r * 1.55, r * (0.5 + Math.sin(p.wobble || 0) * 0.12), 0, 0, Math.PI * 2);
         f.fill();
-        // secondary chaotic lobe
+        // mid yellow-orange
+        f.fillStyle = "rgba(255,170,30," + aMid + ")";
         f.beginPath();
-        f.ellipse(r * 0.25, Math.sin(p.wobble) * r * 0.2, r * 0.7, r * 0.35, 0.4, 0, Math.PI * 2);
+        f.ellipse(-r * 0.08, 0, r * 1.05, r * 0.38, 0, 0, Math.PI * 2);
         f.fill();
-        if (t > 0.45) {
-          f.fillStyle = "rgba(255,255,220," + 0.75 * t + ")";
+        // hot white core (only while bright — keeps quality near nozzle)
+        if (t > 0.42) {
+          f.fillStyle = "rgba(255,255,220," + aCore + ")";
           f.beginPath();
-          f.ellipse(-r * 0.2, 0, r * 0.4, r * 0.18, 0, 0, Math.PI * 2);
+          f.ellipse(-r * 0.15, 0, r * 0.45, r * 0.18, 0, 0, Math.PI * 2);
+          f.fill();
+        }
+        // occasional secondary lick (every 3rd particle) for chaos without 2× cost
+        if ((i % 3) === 0 && t > 0.35) {
+          f.fillStyle = "rgba(255,120,20," + 0.28 * t + ")";
+          f.beginPath();
+          f.ellipse(r * 0.2, Math.sin(p.wobble) * r * 0.18, r * 0.65, r * 0.3, 0.35, 0, Math.PI * 2);
           f.fill();
         }
       }
       f.restore();
     }
+    f.restore();
+
+    // smoke in normal blend (dark ash must not additively brighten)
+    f.save();
+    f.globalCompositeOperation = "source-over";
+    for (let i = 0; i < flameJets.length; i++) {
+      const p = flameJets[i];
+      if (p.kind !== "smoke") continue;
+      const t = p.life / p.maxLife;
+      if (t <= 0.05) continue;
+      const r = p.r * (0.5 + t * 0.9);
+      f.fillStyle = "rgba(55,48,42," + 0.28 * t + ")";
+      f.beginPath();
+      f.arc(p.x, p.y, r * 1.15, 0, Math.PI * 2);
+      f.fill();
+    }
+    f.restore();
   }
 
   /** Classic handheld flamethrower at cursor (grip at mouse, nozzle shoots fire) */
@@ -5228,17 +5271,18 @@
     f.arc(44, 0, 4, 0, Math.PI * 2);
     f.fill();
     if (firing) {
-      f.fillStyle = "rgba(255,200,40,0.85)";
-      f.shadowColor = "#f40";
-      f.shadowBlur = 14;
+      // nozzle pilot — solid fills (no shadowBlur)
+      f.fillStyle = "rgba(255,140,20,0.7)";
       f.beginPath();
-      f.arc(46, 0, 5 + Math.random() * 3, 0, Math.PI * 2);
+      f.arc(46, 0, 7, 0, Math.PI * 2);
       f.fill();
-      f.shadowBlur = 0;
-      // pilot flame
-      f.fillStyle = "rgba(255,255,200,0.9)";
+      f.fillStyle = "rgba(255,220,80,0.9)";
       f.beginPath();
-      f.ellipse(50 + Math.random() * 4, (Math.random() - 0.5) * 3, 8, 3, 0, 0, Math.PI * 2);
+      f.arc(46, 0, 4 + Math.random() * 2, 0, Math.PI * 2);
+      f.fill();
+      f.fillStyle = "rgba(255,255,210,0.95)";
+      f.beginPath();
+      f.ellipse(50 + Math.random() * 3, (Math.random() - 0.5) * 2, 7, 2.5, 0, 0, Math.PI * 2);
       f.fill();
     }
 
@@ -5252,39 +5296,42 @@
   }
 
   function spawnFireCone(x, y, ang, strength) {
-    // directional jet stream from nozzle
+    // one strong jet (was two) — density comes from larger blobs + additive draw
     spawnFlameJet(x, y, ang, strength);
-    spawnFlameJet(
-      x + Math.cos(ang) * 12,
-      y + Math.sin(ang) * 12,
-      ang + (Math.random() - 0.5) * 0.2,
-      strength * 0.7
-    );
-    // ground fires along cone — soft burn
-    const n = 3 + Math.floor(strength * 3);
+    // occasional secondary lick for chaos without double cost every tick
+    if (Math.random() < 0.45) {
+      spawnFlameJet(
+        x + Math.cos(ang) * 10,
+        y + Math.sin(ang) * 10,
+        ang + (Math.random() - 0.5) * 0.18,
+        strength * 0.55
+      );
+    }
+    // ground fires along cone — soft burn (1–2, not 3–6)
+    const n = 1 + (Math.random() < strength * 0.55 ? 1 : 0);
     for (let i = 0; i < n; i++) {
-      const spread = (Math.random() - 0.5) * 0.95;
-      const d = 20 + Math.random() * brush * 2.2;
+      const spread = (Math.random() - 0.5) * 0.9;
+      const d = 22 + Math.random() * brush * 2.0;
       const px = x + Math.cos(ang + spread) * d;
       const py = y + Math.sin(ang + spread) * d;
       spawnFire(px, py, {
-        intensity: 0.8 + Math.random() * 0.65,
-        life: 40 + Math.floor(Math.random() * 60),
-        radius: 16 + Math.random() * 10,
-        spread: Math.random() < 0.4,
+        intensity: 0.75 + Math.random() * 0.55,
+        life: 36 + Math.floor(Math.random() * 48),
+        radius: 15 + Math.random() * 10,
+        spread: Math.random() < 0.28,
         ang: ang,
         soft: true,
       });
     }
-    // progressive burn along cone (little damage + leave them burning)
-    burnAgentsInRadius(x, y, 28 + brush * 0.5, 0.16);
-    for (let i = 1; i <= 5; i++) {
-      const d = i * (brush * 0.5);
+    // progressive burn along cone — 3 samples instead of 6
+    burnAgentsInRadius(x, y, 28 + brush * 0.5, 0.18);
+    for (let i = 1; i <= 3; i++) {
+      const d = i * (brush * 0.65);
       burnAgentsInRadius(
         x + Math.cos(ang) * d,
         y + Math.sin(ang) * d,
-        18,
-        0.12
+        20,
+        0.13
       );
     }
   }
@@ -5296,15 +5343,17 @@
       const fade = 1 - fire.age / fire.life;
       const liveIntensity = fire.intensity * Math.max(0.15, fade);
 
-      if (fire.age % 2 === 0) {
+      // paint less often (was every 2 frames) — still scorches the page
+      if (fire.age % 4 === 0 && flamePaintBudget > 0) {
+        flamePaintBudget--;
         paintSoft(
-          fire.x + (Math.random() - 0.5) * fire.radius * 0.6,
-          fire.y + (Math.random() - 0.5) * fire.radius * 0.4,
-          4 + liveIntensity * 8,
-          0.25 + liveIntensity * 0.35
+          fire.x + (Math.random() - 0.5) * fire.radius * 0.55,
+          fire.y + (Math.random() - 0.5) * fire.radius * 0.35,
+          5 + liveIntensity * 7,
+          0.28 + liveIntensity * 0.32
         );
       }
-      if (fire.age % 5 === 0) {
+      if (fire.age % 7 === 0) {
         paintCircle(
           fire.x + (Math.random() - 0.5) * 10,
           fire.y + (Math.random() - 0.5) * 6,
@@ -5313,11 +5362,10 @@
         );
       }
 
-      if (fire.age % 3 === 0) {
+      if (fire.age % 5 === 0) {
         const rr = fire.radius * 0.85 * fade + 8;
         if (fire.soft) {
-          // lingering ground fire refreshes burn DoT lightly
-          burnAgentsInRadius(fire.x, fire.y, rr, 0.08);
+          burnAgentsInRadius(fire.x, fire.y, rr, 0.09);
         } else {
           killAgentsInRadius(fire.x, fire.y, rr, "fire");
         }
@@ -5328,82 +5376,88 @@
         pt.wobble += 0.2;
         pt.x += pt.vx + Math.sin(pt.wobble) * 0.4;
         pt.y += pt.vy;
-        pt.vx += (Math.random() - 0.5) * 0.12;
         pt.vy -= 0.05;
         pt.life--;
-        if (pt.life <= 0) fire.particles.splice(p, 1);
+        if (pt.life <= 0) {
+          fire.particles[p] = fire.particles[fire.particles.length - 1];
+          fire.particles.pop();
+        }
       }
-      if (fire.age < fire.life - 15 && fire.particles.length < 12 + liveIntensity * 14) {
+      // keep a small lively plume (was up to ~26)
+      const pMax = 6 + Math.floor(liveIntensity * 4);
+      if (fire.age < fire.life - 12 && fire.particles.length < pMax) {
         fire.particles.push(makeFlameParticle(fire.x, fire.y, liveIntensity, fire.baseAng));
       }
 
-      if (fire.spread && fade > 0.4 && Math.random() < 0.008 * liveIntensity) {
+      if (fire.spread && fade > 0.45 && Math.random() < 0.005 * liveIntensity) {
         spawnFire(
           fire.x + (Math.random() - 0.5) * fire.radius * 1.5,
           fire.y + (Math.random() - 0.5) * fire.radius,
-          { intensity: liveIntensity * 0.7, life: 50 + Math.random() * 40, spread: false }
+          { intensity: liveIntensity * 0.7, life: 45 + Math.random() * 35, spread: false }
         );
       }
 
-      if (fire.age >= fire.life) fires.splice(i, 1);
+      if (fire.age >= fire.life) {
+        fires[i] = fires[fires.length - 1];
+        fires.pop();
+      }
     }
   }
 
   function drawFires(f) {
+    if (!fires.length) return;
+    f.save();
+    f.globalCompositeOperation = "lighter";
     for (const fire of fires) {
       const fade = 1 - fire.age / fire.life;
-      const glow = f.createRadialGradient(fire.x, fire.y, 0, fire.x, fire.y, fire.radius * fade);
-      glow.addColorStop(0, "rgba(255,180,50," + 0.4 * fade + ")");
-      glow.addColorStop(0.4, "rgba(255,70,10," + 0.22 * fade + ")");
-      glow.addColorStop(1, "rgba(0,0,0,0)");
-      f.fillStyle = glow;
+      if (fade <= 0.04) continue;
+      // soft ground glow — 2 solid circles instead of radial gradient
+      const rr = fire.radius * fade;
+      f.fillStyle = "rgba(255,100,20," + 0.2 * fade + ")";
       f.beginPath();
-      f.arc(fire.x, fire.y, fire.radius * fade, 0, Math.PI * 2);
+      f.arc(fire.x, fire.y, rr, 0, Math.PI * 2);
+      f.fill();
+      f.fillStyle = "rgba(255,190,60," + 0.28 * fade + ")";
+      f.beginPath();
+      f.arc(fire.x, fire.y, rr * 0.45, 0, Math.PI * 2);
       f.fill();
 
       for (const pt of fire.particles) {
         const t = pt.life / pt.maxLife;
-        const r = pt.r * (0.45 + t * 0.9);
+        if (t <= 0.05) continue;
+        const r = pt.r * (0.5 + t * 0.85);
         const tall = (pt.tall || 1.4) * r;
-        f.save();
-        f.translate(pt.x, pt.y);
-        // teardrop flame pointing up
-        const g = f.createRadialGradient(0, -tall * 0.2, 0, 0, 0, tall);
-        if (t > 0.6) {
-          g.addColorStop(0, "rgba(255,255,230," + 0.95 * t + ")");
-          g.addColorStop(0.3, "rgba(255,210,50," + 0.8 * t + ")");
-          g.addColorStop(0.65, "rgba(255,90,10," + 0.5 * t + ")");
-          g.addColorStop(1, "rgba(200,30,0,0)");
-        } else if (t > 0.3) {
-          g.addColorStop(0, "rgba(255,170,40," + 0.85 * t + ")");
-          g.addColorStop(0.5, "rgba(255,70,5," + 0.5 * t + ")");
-          g.addColorStop(1, "rgba(40,10,0,0)");
-        } else {
-          g.addColorStop(0, "rgba(70,70,70," + 0.4 * t + ")");
-          g.addColorStop(1, "rgba(0,0,0,0)");
-        }
-        f.fillStyle = g;
+        // cheap vertical teardrop via stacked ellipses (no bezier + no gradient)
+        f.fillStyle = "rgba(255,90,15," + 0.35 * t + ")";
         f.beginPath();
-        f.moveTo(0, -tall);
-        f.bezierCurveTo(r * 0.85, -tall * 0.4, r * 0.9, tall * 0.2, 0, tall * 0.35);
-        f.bezierCurveTo(-r * 0.9, tall * 0.2, -r * 0.85, -tall * 0.4, 0, -tall);
+        f.ellipse(pt.x, pt.y - tall * 0.15, r * 0.7, tall * 0.55, 0, 0, Math.PI * 2);
         f.fill();
-        f.restore();
+        if (t > 0.35) {
+          f.fillStyle = "rgba(255,200,50," + 0.45 * t + ")";
+          f.beginPath();
+          f.ellipse(pt.x, pt.y - tall * 0.35, r * 0.4, tall * 0.35, 0, 0, Math.PI * 2);
+          f.fill();
+        }
+        if (t > 0.6) {
+          f.fillStyle = "rgba(255,255,220," + 0.5 * t + ")";
+          f.beginPath();
+          f.ellipse(pt.x, pt.y - tall * 0.5, r * 0.2, tall * 0.18, 0, 0, Math.PI * 2);
+          f.fill();
+        }
       }
 
-      // sparks
-      if (Math.random() < 0.4 * fade) {
-        f.fillStyle = "rgba(255,240,140," + 0.8 * fade + ")";
-        for (let s = 0; s < 3; s++) {
-          f.fillRect(
-            fire.x + (Math.random() - 0.5) * fire.radius,
-            fire.y - Math.random() * 28,
-            1.5,
-            1.5 + Math.random() * 2
-          );
-        }
+      // sparse sparks
+      if ((fire.age & 3) === 0 && Math.random() < 0.35 * fade) {
+        f.fillStyle = "rgba(255,240,140," + 0.75 * fade + ")";
+        f.fillRect(
+          fire.x + (Math.random() - 0.5) * fire.radius,
+          fire.y - Math.random() * 24,
+          1.5,
+          2
+        );
       }
     }
+    f.restore();
   }
 
   // ─── Timed effects ────────────────────────────────────────────────
@@ -6611,7 +6665,7 @@
   function flameBurst(x, y, fromX, fromY) {
     // aim from drag; keep last aim if mouse barely moved
     let ang = Math.atan2(y - fromY, x - fromX);
-    if (!isFinite(ang) || (Math.hypot(x - fromX, y - fromY) < 2)) {
+    if (!isFinite(ang) || Math.hypot(x - fromX, y - fromY) < 2) {
       ang = aimAng;
     } else {
       aimAng = ang;
@@ -6621,36 +6675,31 @@
     const nx = noz.x;
     const ny = noz.y;
 
-    // chaotic scorched ground
-    for (let i = 0; i < 8; i++) {
-      const spread = (Math.random() - 0.5) * 1.15;
-      const d = 12 + Math.random() * brush * 2.2;
+    // light scorched trail (2 paints max — was 8 every frame)
+    paintSoft(nx + Math.cos(ang) * 10, ny + Math.sin(ang) * 10, 6 + Math.random() * 5, 0.3);
+    if (Math.random() < 0.5) {
+      const spread = (Math.random() - 0.5) * 0.9;
+      const d = 16 + Math.random() * brush * 1.5;
       paintSoft(
         nx + Math.cos(ang + spread) * d,
         ny + Math.sin(ang + spread) * d,
-        5 + Math.random() * 10,
-        0.35 + Math.random() * 0.4
+        4 + Math.random() * 7,
+        0.24
       );
     }
     const now = performance.now();
-    if (now - lastFlameSpawn > 32) {
+    // 48ms throttle — stream still reads continuous via lingering particles
+    if (now - lastFlameSpawn > 48) {
       lastFlameSpawn = now;
-      spawnFireCone(nx, ny, ang, 1.25);
-      // extra chaos burst
-      spawnFlameJet(nx, ny, ang + (Math.random() - 0.5) * 0.5, 0.9);
+      spawnFireCone(nx, ny, ang, 1.15);
       startFlameHum();
       soundFlameCrackle();
     } else {
-      burnAgentsInRadius(nx, ny, 28 + brush * 0.5, 0.12);
-      spawnFlameJet(nx, ny, ang, 0.85);
-      spawnFire(nx + Math.cos(ang) * 24, ny + Math.sin(ang) * 24, {
-        intensity: 0.65,
-        life: 25 + Math.random() * 25,
-        radius: 14,
-        spread: Math.random() < 0.35,
-        soft: true,
-        ang: ang,
-      });
+      burnAgentsInRadius(nx, ny, 28 + brush * 0.5, 0.13);
+      // only top-up jet if under budget (avoids thrashing at FLAME_JET_MAX)
+      if (flameJets.length < FLAME_JET_MAX * 0.85) {
+        spawnFlameJet(nx, ny, ang, 0.5);
+      }
     }
   }
 
