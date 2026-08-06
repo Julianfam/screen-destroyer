@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.5.0";
+  const VERSION = "1.5.1";
   const Z = 2147483000;
 
   // ─── Tools (full arsenal) ─────────────────────────────────────────
@@ -29,7 +29,7 @@
     { id: "satellite", name: "Orbital Beam",icon: "🛰️",  hotkey: "y", hint: "Satellite laser from above" },
     { id: "worm",      name: "Pixel Worm",  icon: "🐛",  hotkey: "u", hint: "Deploy 1 worm — grows as it eats" },
     { id: "shockwave", name: "Shockwave",   icon: "💥",  hotkey: "i", hint: "Expanding ring blast" },
-    { id: "optimus",   name: "T-800",       icon: "🤖",  hotkey: "o", hint: "Terminator — tank & shoots" },
+    { id: "optimus",   name: "T-800",       icon: "🤖",  hotkey: "o", hint: "Terminator — enemy of all" },
     { id: "warrior",   name: "Swordman",    icon: "⚔️",  hotkey: "p", hint: "Human warrior — sword melee" },
   ];
 
@@ -675,25 +675,24 @@
 
       if (a.hurtFlash) a.hurtFlash--;
 
-      // ── T-800 Terminator: heavy tank — shreds aliens ──
+      // ── T-800 Terminator: enemy of ALL (ants, aliens, worms, warriors) ──
       if (a.kind === "optimus") {
         a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
         a.stepPhase = (a.stepPhase || 0) + 0.28;
-        const prey = findNearestAgent(
-          a,
-          (p) => p.kind === "ant" || p.kind === "swarm" || p.kind === "worm"
-        );
+        // Hunt every non-T-800 agent on the screen
+        const prey = findNearestAgent(a, (p) => p.kind !== "optimus");
         if (prey) {
           const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
           a.angle = lerpAngle(a.angle, desired, 0.28);
           a.state = "hunt";
-          // close the gap hard on aliens
-          const chase = prey.agent.kind === "swarm" ? 1.35 : 1.15;
+          // aggressive chase vs everything; slightly harder on aliens/warriors
+          const hardTarget =
+            prey.agent.kind === "swarm" || prey.agent.kind === "warrior";
+          const chase = hardTarget ? 1.35 : 1.2;
           const walk = prey.dist > 40 ? a.speed * chase : a.speed * 0.65;
           a.x += Math.cos(a.angle) * walk;
           a.y += Math.sin(a.angle) * walk;
-          // longer range, tighter bursts vs aliens
-          const range = prey.agent.kind === "swarm" ? 480 : 400;
+          const range = hardTarget ? 480 : 420;
           if (a.shootCooldown <= 0 && prey.dist < range) {
             a.burstLeft = a.burstLeft > 0 ? a.burstLeft - 1 : 5;
             if (a.burstLeft > 0) {
@@ -702,9 +701,9 @@
               a.shootCooldown = 7;
               a.burstLeft = 0;
             }
-            const rounds = prey.agent.kind === "swarm" ? 3 : 2;
+            const rounds = hardTarget ? 3 : 2;
             for (let b = 0; b < rounds; b++) {
-              const spread = (Math.random() - 0.5) * (prey.agent.kind === "swarm" ? 0.06 : 0.12);
+              const spread = (Math.random() - 0.5) * (hardTarget ? 0.06 : 0.1);
               const ang = a.angle + spread;
               const mx = a.x + Math.cos(a.angle) * 18;
               const my = a.y + Math.sin(a.angle) * 18;
@@ -1636,19 +1635,15 @@
       for (let j = agents.length - 1; j >= 0; j--) {
         const a = agents[j];
         if (!a) continue;
+        // friendly fire: don't hit own side
         if (p.kind === "alien" && a.kind === "swarm") continue;
         if (p.kind === "t800" && a.kind === "optimus") continue;
-        if (
-          p.kind === "alien" &&
-          a.kind !== "ant" &&
-          a.kind !== "worm" &&
-          a.kind !== "optimus" &&
-          a.kind !== "warrior"
-        ) {
-          continue;
-        }
-        if (p.kind === "t800" && a.kind !== "ant" && a.kind !== "swarm" && a.kind !== "worm") {
-          continue;
+        // T-800 bullets hit EVERYONE else (ants, aliens, worms, warriors)
+        if (p.kind === "t800") {
+          // ok — fall through to hit test
+        } else if (p.kind === "alien") {
+          // alien lasers hit all non-aliens
+          if (a.kind === "swarm") continue;
         }
         const hitPad = p.kind === "t800" ? 4 : 0;
         if (Math.hypot(a.x - p.x, a.y - p.y) <= (a.hitR || 8) + p.r + hitPad) {
