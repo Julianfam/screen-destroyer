@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.6.2";
+  const VERSION = "1.6.3";
   const Z = 2147483000;
 
   // ─── Background scenarios (10 scenic stages) ─────────────────────
@@ -44,7 +44,7 @@
     { id: "satellite", name: "Orbital Beam",icon: "🛰️",  hotkey: "y", hint: "Satellite laser from above" },
     { id: "worm",      name: "Pixel Worm",  icon: "🐛",  hotkey: "u", hint: "Deploy 1 worm — grows as it eats" },
     { id: "shockwave", name: "Shockwave",   icon: "💥",  hotkey: "i", hint: "Expanding ring blast" },
-    { id: "optimus",   name: "T-800",       icon: "🤖",  hotkey: "o", hint: "Terminator — weak alone, deploy many" },
+    { id: "optimus",   name: "T-800",       icon: "🤖",  hotkey: "o", hint: "Armed Terminator — damage reveals metal" },
     { id: "warrior",   name: "Swordman",    icon: "⚔️",  hotkey: "p", hint: "Human warrior — sword melee (on foot)" },
     { id: "humvee",    name: "Humvee",      icon: "🪖",  hotkey: "h", hint: "US military — convoy, only vs T-800/aliens" },
     { id: "ufo",       name: "Alien Disc",  icon: "🛸",  hotkey: "d", hint: "Flying saucer — abduct + energy shield" },
@@ -2478,10 +2478,22 @@
     f.restore();
   }
 
+  /**
+   * T-800 microhero-style (inspired by classic armed Terminator look).
+   * Starts fully human + leather jacket + shotgun.
+   * Damage (metal = 1 - hp/maxHp) progressively rips flesh → chrome endoskeleton.
+   * Does NOT use third-party sprite assets; redrawn for the game.
+   */
   function drawDetailedOptimus(f, a) {
-    // T-800 endoskeleton / leather-jacket terminator
-    const s = (a.scale || 1) * 1.2;
-    const step = Math.sin(a.stepPhase || a.legPhase) * 3.2;
+    const s = (a.scale || 1) * 1.25;
+    const step = Math.sin(a.stepPhase || a.legPhase) * 3;
+    const maxHp = a.maxHp || 10;
+    const metal = Math.max(0, Math.min(1, 1 - (a.hp != null ? a.hp : maxHp) / maxHp));
+    // damage stages for cleaner layering
+    const m1 = Math.min(1, metal * 2.2); // early: face/chest tears
+    const m2 = Math.max(0, Math.min(1, (metal - 0.35) / 0.45)); // mid: arm/jacket
+    const m3 = Math.max(0, Math.min(1, (metal - 0.65) / 0.35)); // late: full chrome
+
     f.save();
     f.translate(a.x, a.y);
     f.rotate(a.angle);
@@ -2490,107 +2502,306 @@
     // shadow
     f.fillStyle = "rgba(0,0,0,0.35)";
     f.beginPath();
-    f.ellipse(0, 12, 12, 3.5, 0, 0, Math.PI * 2);
+    f.ellipse(0, 13, 11, 3.2, 0, 0, Math.PI * 2);
     f.fill();
 
-    // legs (chrome bones)
-    f.fillStyle = "#8a9098";
-    f.fillRect(-6, 4, 4.5, 11 + step);
-    f.fillRect(2, 4, 4.5, 11 - step);
-    f.fillStyle = "#555a62";
-    f.fillRect(-6, 13 + step, 4.5, 2.5);
-    f.fillRect(2, 13 - step, 4.5, 2.5);
-
-    // leather jacket torso
-    const jacket = f.createLinearGradient(-10, -12, 10, 8);
-    jacket.addColorStop(0, "#2a2a2a");
-    jacket.addColorStop(0.5, "#111");
-    jacket.addColorStop(1, "#0a0a0a");
-    f.fillStyle = jacket;
-    f.beginPath();
-    f.moveTo(-11, -10);
-    f.lineTo(11, -10);
-    f.lineTo(10, 8);
-    f.lineTo(-10, 8);
-    f.closePath();
-    f.fill();
-    // chrome ribs peek
-    f.strokeStyle = "rgba(180,190,200,0.45)";
-    f.lineWidth = 1;
-    for (let i = 0; i < 4; i++) {
-      f.beginPath();
-      f.moveTo(-7, -6 + i * 3);
-      f.lineTo(7, -6 + i * 3);
-      f.stroke();
+    // ── Legs: jeans → chrome bones ──
+    const fleshLeg = "#2a2a38";
+    const metalLeg = "#9aa2aa";
+    f.fillStyle = metal > 0.55 ? metalLeg : fleshLeg;
+    f.fillRect(-6.5, 3, 5, 11 + step);
+    f.fillRect(1.5, 3, 5, 11 - step);
+    // boots / metal feet
+    f.fillStyle = metal > 0.7 ? "#6a7078" : "#111";
+    f.fillRect(-7, 13 + step, 5.5, 3);
+    f.fillRect(1.2, 13 - step, 5.5, 3);
+    // progressive metal on legs
+    if (m2 > 0) {
+      f.globalAlpha = m2;
+      f.fillStyle = metalLeg;
+      f.fillRect(-6.5, 5, 5, 6);
+      f.fillRect(1.5, 6, 5, 5);
+      // piston joint
+      f.fillStyle = "#c8d0d8";
+      f.fillRect(-5, 8 + step * 0.3, 2, 3);
+      f.fillRect(3, 8 - step * 0.3, 2, 3);
+      f.globalAlpha = 1;
     }
 
-    // gun arm (forward)
-    f.fillStyle = "#6a7078";
-    f.fillRect(8, -4, 14, 4);
-    f.fillStyle = "#222";
-    f.fillRect(20, -3.2, 8, 2.4);
-    f.fillStyle = "#111";
-    f.fillRect(27, -2.5, 4, 1.2);
-    // muzzle flash when shooting
-    if (a.state === "hunt" && a.shootCooldown > 0 && a.shootCooldown < 4) {
-      f.fillStyle = "rgba(255,200,80,0.9)";
+    // ── Torso: black leather jacket → chrome ribs ──
+    // base metal endoskeleton always under
+    f.fillStyle = "#7a828c";
+    f.beginPath();
+    f.moveTo(-9, -9);
+    f.lineTo(9, -9);
+    f.lineTo(8, 7);
+    f.lineTo(-8, 7);
+    cClose(f);
+    // jacket flesh layer fades with damage
+    if (m3 < 0.95) {
+      f.globalAlpha = 1 - m3 * 0.85;
+      const jacket = f.createLinearGradient(-10, -12, 10, 8);
+      jacket.addColorStop(0, "#2c2c2c");
+      jacket.addColorStop(0.45, "#121212");
+      jacket.addColorStop(1, "#050505");
+      f.fillStyle = jacket;
       f.beginPath();
-      f.arc(32, -2, 3 + Math.random() * 2, 0, Math.PI * 2);
+      f.moveTo(-11, -10);
+      f.lineTo(11, -10);
+      f.lineTo(10, 8);
+      f.lineTo(-10, 8);
+      cClose(f);
+      // zipper
+      f.strokeStyle = "#555";
+      f.lineWidth = 1;
+      f.beginPath();
+      f.moveTo(0, -9);
+      f.lineTo(0, 7);
+      f.stroke();
+      // collar
+      f.fillStyle = "#1a1a1a";
+      f.fillRect(-10, -11, 8, 3);
+      f.fillRect(2, -11, 8, 3);
+      f.globalAlpha = 1;
+    }
+    // chrome ribs / chest plate revealed
+    if (m1 > 0.15) {
+      f.globalAlpha = Math.min(1, m1);
+      f.strokeStyle = "#c8d0d8";
+      f.lineWidth = 1.3;
+      for (let i = 0; i < 5; i++) {
+        f.beginPath();
+        f.moveTo(-7, -7 + i * 2.8);
+        f.quadraticCurveTo(0, -6 + i * 2.8, 7, -7 + i * 2.8);
+        f.stroke();
+      }
+      // spine
+      f.fillStyle = "#a8b0b8";
+      f.fillRect(-1.2, -9, 2.4, 14);
+      // glowing power cell
+      f.fillStyle = metal > 0.4 ? "rgba(255,40,40,0.75)" : "rgba(255,40,40,0)";
+      f.beginPath();
+      f.arc(0, 0, 2.2, 0, Math.PI * 2);
+      f.fill();
+      f.globalAlpha = 1;
+    }
+    // torn fabric flaps when mid-damage
+    if (m2 > 0.2 && m3 < 0.9) {
+      f.globalAlpha = 0.7 * (1 - m3);
+      f.fillStyle = "#1a1a1a";
+      f.beginPath();
+      f.moveTo(-11, -4);
+      f.lineTo(-14, 2);
+      f.lineTo(-8, 4);
+      f.fill();
+      f.beginPath();
+      f.moveTo(10, -2);
+      f.lineTo(14, 5);
+      f.lineTo(7, 3);
+      f.fill();
+      f.globalAlpha = 1;
+    }
+
+    // ── Always armed: pump shotgun (microhero style) ──
+    // rear arm
+    f.fillStyle = m2 > 0.5 ? "#8a9098" : "#c4a080";
+    f.fillRect(-13, -3, 7, 3.5);
+    // gun arm (holding shotgun)
+    f.fillStyle = m2 > 0.4 ? "#9aa2aa" : "#d0a888";
+    f.fillRect(6, -5, 8, 4);
+    // chrome forearm as metal rises
+    if (m2 > 0.3) {
+      f.globalAlpha = m2;
+      f.fillStyle = "#b0b8c0";
+      f.fillRect(10, -5.5, 7, 4.5);
+      f.fillStyle = "#606870";
+      f.fillRect(12, -4, 2, 2);
+      f.globalAlpha = 1;
+    }
+    // shotgun body
+    f.fillStyle = "#1a1a1a";
+    f.fillRect(14, -6, 16, 4.5);
+    f.fillStyle = "#333";
+    f.fillRect(18, -7.5, 5, 2); // pump
+    f.fillStyle = "#0a0a0a";
+    f.fillRect(29, -5.2, 7, 2.8); // barrel
+    f.fillStyle = "#4a3020";
+    f.fillRect(12, -4, 4, 5); // stock grip
+    // muzzle flash
+    if (a.state === "hunt" && a.shootCooldown > 0 && a.shootCooldown < 5) {
+      f.fillStyle = "rgba(255,220,80,0.95)";
+      f.shadowColor = "#f80";
+      f.shadowBlur = 8;
+      f.beginPath();
+      f.moveTo(36, -3.8);
+      f.lineTo(42 + Math.random() * 3, -6);
+      f.lineTo(40, -3.8);
+      f.lineTo(42 + Math.random() * 3, -1.5);
+      f.closePath();
+      f.fill();
+      f.shadowBlur = 0;
+    }
+
+    // ── Head: human face → chrome skull progressive ──
+    // metal skull base
+    const skull = f.createRadialGradient(-1, -15, 1, 0, -14, 9);
+    skull.addColorStop(0, "#e0e4e8");
+    skull.addColorStop(0.55, "#9aa2aa");
+    skull.addColorStop(1, "#4a5058");
+    f.fillStyle = skull;
+    f.beginPath();
+    f.ellipse(0, -15, 7.2, 8.2, 0, 0, Math.PI * 2);
+    f.fill();
+    // jaw metal
+    f.fillStyle = "#8a9098";
+    f.fillRect(-4.5, -9.5, 9, 3.8);
+    f.fillStyle = "#d8dce0";
+    for (let i = 0; i < 5; i++) f.fillRect(-3.8 + i * 1.6, -9, 1.1, 2.2);
+
+    // flesh face overlay (fades / rips with damage)
+    if (m3 < 0.98) {
+      f.globalAlpha = Math.max(0, 1 - m3 * 1.05);
+      // skin
+      f.fillStyle = "#d4a888";
+      f.beginPath();
+      f.ellipse(0, -15, 7, 8, 0, 0, Math.PI * 2);
+      f.fill();
+      // hair (short dark)
+      f.fillStyle = "#1a1410";
+      f.beginPath();
+      f.ellipse(0, -19, 6.5, 4, 0, Math.PI, 0);
+      f.fill();
+      f.fillRect(-6.5, -19, 13, 3);
+      // human eyes
+      f.fillStyle = "#fff";
+      f.beginPath();
+      f.ellipse(-2.6, -16, 1.8, 2, 0, 0, Math.PI * 2);
+      f.ellipse(2.6, -16, 1.8, 2, 0, 0, Math.PI * 2);
+      f.fill();
+      f.fillStyle = "#3a2818";
+      f.beginPath();
+      f.arc(-2.4, -16, 0.9, 0, Math.PI * 2);
+      f.arc(2.4, -16, 0.9, 0, Math.PI * 2);
+      f.fill();
+      // stern brow
+      f.strokeStyle = "#8a6048";
+      f.lineWidth = 1.2;
+      f.beginPath();
+      f.moveTo(-5, -18);
+      f.lineTo(-1, -17.5);
+      f.moveTo(1, -17.5);
+      f.lineTo(5, -18);
+      f.stroke();
+      // mouth
+      f.strokeStyle = "#8a5040";
+      f.beginPath();
+      f.moveTo(-2.5, -11);
+      f.lineTo(2.5, -11);
+      f.stroke();
+      f.globalAlpha = 1;
+
+      // progressive flesh tears — paint chrome endoskeleton patches over skin
+      if (m1 > 0.15) {
+        f.globalAlpha = Math.min(1, m1 * 1.15);
+        // left cheek chrome
+        f.fillStyle = "#b8c0c8";
+        f.beginPath();
+        f.ellipse(-4, -14, 2.6 * m1, 3.2 * m1, -0.3, 0, Math.PI * 2);
+        f.fill();
+        f.strokeStyle = "#606870";
+        f.lineWidth = 0.8;
+        f.stroke();
+        // metal plate lines
+        f.beginPath();
+        f.moveTo(-5.5, -14);
+        f.lineTo(-2.5, -14);
+        f.stroke();
+        if (m2 > 0.15) {
+          f.globalAlpha = m2;
+          // forehead plate
+          f.fillStyle = "#c8d0d8";
+          f.beginPath();
+          f.ellipse(1, -18.5, 3.2 * m2, 2.4 * m2, 0.15, 0, Math.PI * 2);
+          f.fill();
+          f.strokeStyle = "#505860";
+          f.stroke();
+          // jaw chrome
+          f.fillStyle = "#a8b0b8";
+          f.beginPath();
+          f.ellipse(3.2, -11, 2.8 * m2, 2.2 * m2, 0.1, 0, Math.PI * 2);
+          f.fill();
+          // teeth show through jaw tear
+          f.fillStyle = "#e8e8e8";
+          for (let i = 0; i < 3; i++) f.fillRect(1.5 + i * 1.4, -11.5, 1, 1.8);
+        }
+        // burnt flesh edge around tears
+        f.globalAlpha = Math.min(0.7, m1);
+        f.strokeStyle = "#6a3020";
+        f.lineWidth = 1.2;
+        f.beginPath();
+        f.ellipse(-4, -14, 2.8 * m1, 3.4 * m1, -0.3, 0, Math.PI * 2);
+        f.stroke();
+        f.globalAlpha = 1;
+      }
+    }
+
+    // red optical eye — only after damage starts revealing metal
+    if (metal > 0.12) {
+      const eyeGlow = Math.min(1, (metal - 0.1) * 1.4);
+      f.fillStyle = a.state === "hunt" ? "#ff1010" : "#cc0000";
+      f.shadowColor = "#ff0000";
+      f.shadowBlur = (a.state === "hunt" ? 12 : 5) * eyeGlow;
+      f.globalAlpha = eyeGlow;
+      f.beginPath();
+      f.arc(2.6, -16, 1.2 + metal * 0.35, 0, Math.PI * 2);
+      f.fill();
+      if (metal > 0.4) {
+        f.beginPath();
+        f.arc(-2.6, -16, 1.05 + metal * 0.25, 0, Math.PI * 2);
+        f.fill();
+      }
+      f.shadowBlur = 0;
+      f.globalAlpha = 1;
+      f.fillStyle = "rgba(255,200,200,0.85)";
+      f.beginPath();
+      f.arc(2.9, -16.4, 0.35, 0, Math.PI * 2);
       f.fill();
     }
 
-    // rear arm
-    f.fillStyle = "#5a6068";
-    f.fillRect(-14, -2, 6, 3.5);
+    // metal damage sparks when hurt
+    if (a.hurtFlash > 0 && metal > 0.2) {
+      f.fillStyle = "rgba(255,200,80,0.7)";
+      for (let i = 0; i < 3; i++) {
+        f.fillRect(-6 + Math.random() * 12, -18 + Math.random() * 20, 1.5, 1.5);
+      }
+    }
 
-    // chrome skull head
-    const skull = f.createRadialGradient(-2, -16, 1, 0, -14, 9);
-    skull.addColorStop(0, "#d0d4d8");
-    skull.addColorStop(0.6, "#9aa0a8");
-    skull.addColorStop(1, "#5a6068");
-    f.fillStyle = skull;
-    f.beginPath();
-    f.ellipse(0, -15, 7.5, 8.5, 0, 0, Math.PI * 2);
-    f.fill();
-    // jaw
-    f.fillStyle = "#8a9098";
-    f.fillRect(-4, -9, 8, 3.5);
-    // teeth
-    f.fillStyle = "#ddd";
-    for (let i = 0; i < 5; i++) f.fillRect(-3.5 + i * 1.5, -8.5, 1, 2);
-
-    // iconic red eye
-    f.fillStyle = "#111";
-    f.beginPath();
-    f.ellipse(-2.8, -16, 2.2, 2.6, 0, 0, Math.PI * 2);
-    f.ellipse(2.8, -16, 2.2, 2.6, 0, 0, Math.PI * 2);
-    f.fill();
-    f.fillStyle = a.state === "hunt" ? "#ff1010" : "#aa0000";
-    f.shadowColor = "#ff0000";
-    f.shadowBlur = a.state === "hunt" ? 10 : 4;
-    f.beginPath();
-    f.arc(2.8, -16, 1.3, 0, Math.PI * 2);
-    f.fill();
-    f.shadowBlur = 0;
-    f.fillStyle = "rgba(255,180,180,0.7)";
-    f.beginPath();
-    f.arc(3.1, -16.4, 0.4, 0, Math.PI * 2);
-    f.fill();
-
-    // HP bar for tank
-    if (a.maxHp && a.hp < a.maxHp) {
-      f.fillStyle = "rgba(0,0,0,0.5)";
-      f.fillRect(-10, -28, 20, 3);
+    // HP + metal state bar
+    if (a.maxHp) {
+      f.fillStyle = "rgba(0,0,0,0.55)";
+      f.fillRect(-11, -28, 22, 3.5);
       f.fillStyle = "#f33";
-      f.fillRect(-10, -28, 20 * Math.max(0, a.hp / a.maxHp), 3);
+      f.fillRect(-11, -28, 22 * Math.max(0, a.hp / a.maxHp), 3.5);
+      // metal reveal meter (chrome)
+      if (metal > 0.05) {
+        f.fillStyle = "rgba(0,0,0,0.45)";
+        f.fillRect(-11, -24.5, 22, 2);
+        f.fillStyle = "#9ab";
+        f.fillRect(-11, -24.5, 22 * metal, 2);
+      }
     }
     if (a.hurtFlash > 0) {
-      f.fillStyle = "rgba(255,80,80,0.25)";
+      f.fillStyle = "rgba(255,80,80,0.22)";
       f.beginPath();
       f.arc(0, 0, 18, 0, Math.PI * 2);
       f.fill();
     }
     f.restore();
+  }
+
+  function cClose(f) {
+    f.closePath();
+    f.fill();
   }
 
   function drawDetailedWarrior(f, a) {
