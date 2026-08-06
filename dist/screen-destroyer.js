@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.6.0";
+  const VERSION = "1.6.1";
   const Z = 2147483000;
 
   // ─── Tools (full arsenal) ─────────────────────────────────────────
@@ -35,6 +35,7 @@
     { id: "humvee",    name: "Humvee",      icon: "🪖",  hotkey: "h", hint: "US military — convoy, only vs T-800/aliens" },
     { id: "ufo",       name: "Alien Disc",  icon: "🛸",  hotkey: "d", hint: "Flying saucer — abduct + energy shield" },
     { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "Attacks all with fire breath" },
+    { id: "anteater",  name: "Anteater",    icon: "🦡",  hotkey: "s", hint: "Oso hormiguero — eats ants & worms" },
   ];
 
   // Sample files in /Sound (relative to page or options.soundBase)
@@ -616,6 +617,21 @@
         wingPhase: 0,
         breathT: 0,
       };
+    } else if (k === "anteater") {
+      // Ally of military/T-800/dragon — eats ants & worms; warriors eat it; UFO abducts it
+      base = {
+        speed: 0.95 + Math.random() * 0.2,
+        eatSize: 2.2,
+        hitR: 18,
+        scale: 1.25,
+        huntRange: 360,
+        stepPhase: 0,
+        hp: 8,
+        maxHp: 8,
+        damage: 2,
+        snoutT: 0,
+        tongueT: 0,
+      };
     } else {
       base = {
         speed: 0.28 + Math.random() * 0.22,
@@ -636,6 +652,7 @@
       soldier: 1,
       ufo: 1,
       dragon: 1,
+      anteater: 1,
     };
     agents.push({
       kind: k,
@@ -925,7 +942,11 @@
             }
           }
         }
-        const prey = findNearestAgent(a, (p) => p.kind !== "optimus");
+        // ally of anteater — don't hunt it
+        const prey = findNearestAgent(
+          a,
+          (p) => p.kind !== "optimus" && p.kind !== "anteater"
+        );
         if (prey) {
           const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
           a.angle = lerpAngle(a.angle, desired, 0.22);
@@ -1125,11 +1146,12 @@
           continue;
         }
 
-        // Prefer abduct targets: ants first, then warrior/humvee, then try T-800
+        // Prefer abduct: ants, anteater, warrior/humvee, then try T-800
         const abductPrey = findNearestAgent(
           a,
           (p) =>
             p.kind === "ant" ||
+            p.kind === "anteater" ||
             p.kind === "warrior" ||
             p.kind === "humvee" ||
             p.kind === "soldier" ||
@@ -1196,7 +1218,11 @@
         if (a.breathT > 0) a.breathT--;
         a.wingPhase = (a.wingPhase || 0) + 0.2;
         a.stepPhase = a.wingPhase;
-        const prey = findNearestAgent(a, (p) => p.kind !== "dragon");
+        // ally of anteater
+        const prey = findNearestAgent(
+          a,
+          (p) => p.kind !== "dragon" && p.kind !== "anteater"
+        );
         if (prey) {
           const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
           a.angle = lerpAngle(a.angle, desired, 0.12);
@@ -1250,7 +1276,7 @@
         a.swingCooldown = Math.max(0, (a.swingCooldown || 0) - 1);
         if (a.slashT > 0) a.slashT--;
         a.stepPhase = (a.stepPhase || 0) + 0.24;
-        // allies with humvee — don't attack military; can't reach flying disc well
+        // allies with humvee — eat anteaters; can't reach flying disc well
         const prey = findNearestAgent(
           a,
           (p) =>
@@ -1259,6 +1285,7 @@
             p.kind === "ant" ||
             p.kind === "optimus" ||
             p.kind === "dragon" ||
+            p.kind === "anteater" ||
             (p.kind === "ufo" && Math.hypot(p.x - a.x, p.y - a.y) < 50)
         );
         if (prey) {
@@ -1283,6 +1310,7 @@
                 t.kind !== "ant" &&
                 t.kind !== "optimus" &&
                 t.kind !== "dragon" &&
+                t.kind !== "anteater" &&
                 t.kind !== "ufo"
               ) {
                 continue;
@@ -1296,7 +1324,9 @@
               while (da < -Math.PI) da += Math.PI * 2;
               if (Math.abs(da) < 1.25) {
                 const dmg =
-                  (a.damage || 4) + (t.kind === "swarm" ? 2 : 0);
+                  (a.damage || 4) +
+                  (t.kind === "swarm" ? 2 : 0) +
+                  (t.kind === "anteater" ? 1 : 0);
                 damageAgent(t, dmg, "slash");
                 paintLine(a.x, a.y, t.x, t.y, 2.5, "#000");
               }
@@ -1375,6 +1405,55 @@
           if (a.nibbleCooldown <= 0) {
             a.nibbleCooldown = 8 + Math.floor(Math.random() * 10);
             agentNibble(a);
+          }
+        }
+        clampAgentBounds(a, w, h);
+        continue;
+      }
+
+      // ── Anteater (oso hormiguero): eats ants & worms; ally of rest ──
+      if (a.kind === "anteater") {
+        a.stepPhase = (a.stepPhase || 0) + 0.2;
+        if (a.tongueT > 0) a.tongueT--;
+        if (a.snoutT > 0) a.snoutT--;
+        const prey = findNearestAgent(
+          a,
+          (p) => p.kind === "ant" || p.kind === "worm"
+        );
+        if (prey && prey.dist < (a.huntRange || 360)) {
+          const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.16);
+          a.state = "hunt";
+          a.x += Math.cos(a.angle) * a.speed * 1.1;
+          a.y += Math.sin(a.angle) * a.speed * 1.1;
+          // tongue / snout eat
+          if (prey.dist < 36) {
+            a.tongueT = 10;
+            a.snoutT = 8;
+            paintLine(a.x, a.y, prey.agent.x, prey.agent.y, 2, "#000");
+            // gulp — kill ants in one, damage worms
+            if (prey.agent.kind === "ant") {
+              removeAgentRef(prey.agent, "eat");
+              agentNibble(a);
+              soundBite("ant");
+              beep(180, 0.05, "triangle", 0.04);
+            } else if (prey.dist < 28) {
+              if (damageAgent(prey.agent, a.damage || 2, "eat")) {
+                agentNibble(a);
+                beep(140, 0.06, "sine", 0.04);
+              }
+              soundBite("worm");
+            }
+          }
+        } else {
+          a.state = "walk";
+          if (Math.random() < 0.018) a.turn = (Math.random() - 0.5) * 0.07;
+          a.angle += a.turn || 0;
+          a.x += Math.cos(a.angle) * a.speed * 0.65;
+          a.y += Math.sin(a.angle) * a.speed * 0.65;
+          // light forage nibble
+          if (a.age % 20 === 0) {
+            paintSoft(a.x, a.y, 3, 0.12);
           }
         }
         clampAgentBounds(a, w, h);
@@ -1540,8 +1619,11 @@
   }
 
   function spawnDeath(a, cause) {
-    if (cause === "abduct" || cause === "fade") {
-      // no gore for beam lift / soldier despawn
+    if (cause === "abduct" || cause === "fade" || cause === "eat") {
+      // no gore for beam lift / soldier despawn / anteater gulp
+      if (cause === "eat") {
+        paintSoft(a.x, a.y, 6, 0.25);
+      }
       return;
     }
     const bits = [];
@@ -1630,6 +1712,7 @@
         else if (d.kind === "optimus") f.fillStyle = "rgba(180,40,40," + bf + ")";
         else if (d.kind === "humvee") f.fillStyle = "rgba(80,100,50," + bf + ")";
         else if (d.kind === "dragon") f.fillStyle = "rgba(40,140,50," + bf + ")";
+        else if (d.kind === "anteater") f.fillStyle = "rgba(120,80,40," + bf + ")";
         else f.fillStyle = "rgba(40,20,12," + bf + ")";
         f.beginPath();
         f.arc(b.x, b.y, b.r, 0, Math.PI * 2);
@@ -2167,9 +2250,9 @@
     if (!a) return false;
     // friendly fire rules
     if (p.kind === "alien" && (a.kind === "swarm" || a.kind === "ufo")) return false;
-    if (p.kind === "t800" && a.kind === "optimus") return false;
+    if (p.kind === "t800" && (a.kind === "optimus" || a.kind === "anteater")) return false;
     if (p.kind === "humvee") {
-      // military only hits T-800 + aliens (+ dragon if in way)
+      // military only hits T-800 + aliens (+ dragon if in way); ally of anteater
       return (
         a.kind === "optimus" ||
         a.kind === "swarm" ||
@@ -2177,7 +2260,7 @@
         a.kind === "dragon"
       );
     }
-    if (p.kind === "t800") return a.kind !== "optimus";
+    if (p.kind === "t800") return a.kind !== "optimus" && a.kind !== "anteater";
     if (p.kind === "alien") return a.kind !== "swarm" && a.kind !== "ufo";
     return true;
   }
@@ -2567,6 +2650,86 @@
     f.restore();
   }
 
+  function drawDetailedAnteater(f, a) {
+    const s = (a.scale || 1) * 1.15;
+    const step = Math.sin(a.stepPhase || 0) * 2;
+    const tongue = a.tongueT || 0;
+    f.save();
+    f.translate(a.x, a.y);
+    f.rotate(a.angle);
+    f.scale(s, s);
+    // shadow
+    f.fillStyle = "rgba(0,0,0,0.28)";
+    f.beginPath();
+    f.ellipse(0, 10, 16, 4, 0, 0, Math.PI * 2);
+    f.fill();
+    // legs
+    f.fillStyle = "#5a4030";
+    f.fillRect(-8, 2, 4, 7 + step);
+    f.fillRect(4, 2, 4, 7 - step);
+    f.fillRect(-4, 3, 3.5, 6 - step * 0.5);
+    f.fillRect(8, 3, 3.5, 6 + step * 0.5);
+    // body
+    const fur = f.createLinearGradient(-12, -8, 12, 8);
+    fur.addColorStop(0, "#8a6a48");
+    fur.addColorStop(0.45, "#6a4a30");
+    fur.addColorStop(1, "#4a3220");
+    f.fillStyle = fur;
+    f.beginPath();
+    f.ellipse(0, -1, 14, 9, 0, 0, Math.PI * 2);
+    f.fill();
+    // dark stripe
+    f.fillStyle = "#3a2818";
+    f.beginPath();
+    f.ellipse(2, -2, 10, 4, 0.1, 0, Math.PI * 2);
+    f.fill();
+    // long snout
+    f.fillStyle = "#7a5a40";
+    f.beginPath();
+    f.ellipse(16, 0, 10 + (a.snoutT || 0) * 0.15, 3.2, 0, 0, Math.PI * 2);
+    f.fill();
+    f.fillStyle = "#2a1a10";
+    f.beginPath();
+    f.arc(24 + (a.snoutT || 0) * 0.2, 0, 2, 0, Math.PI * 2);
+    f.fill();
+    // sticky tongue when eating
+    if (tongue > 0) {
+      f.strokeStyle = "rgba(255,120,140,0.9)";
+      f.lineWidth = 2;
+      f.lineCap = "round";
+      f.beginPath();
+      f.moveTo(24, 0);
+      f.lineTo(24 + tongue * 2.2, Math.sin(a.age * 0.5) * 2);
+      f.stroke();
+    }
+    // ear
+    f.fillStyle = "#5a3a28";
+    f.beginPath();
+    f.arc(-6, -8, 3.5, 0, Math.PI * 2);
+    f.fill();
+    // eye
+    f.fillStyle = "#111";
+    f.beginPath();
+    f.arc(6, -4, 1.6, 0, Math.PI * 2);
+    f.fill();
+    f.fillStyle = "#fff";
+    f.beginPath();
+    f.arc(6.4, -4.3, 0.5, 0, Math.PI * 2);
+    f.fill();
+    // bushy tail
+    f.fillStyle = "#6a4a32";
+    f.beginPath();
+    f.ellipse(-16, 2, 8, 5, -0.4, 0, Math.PI * 2);
+    f.fill();
+    if (a.maxHp && a.hp < a.maxHp) {
+      f.fillStyle = "rgba(0,0,0,0.5)";
+      f.fillRect(-10, -18, 20, 3);
+      f.fillStyle = "#c84";
+      f.fillRect(-10, -18, 20 * Math.max(0, a.hp / a.maxHp), 3);
+    }
+    f.restore();
+  }
+
   function drawDetailedDragon(f, a) {
     const s = (a.scale || 1) * 1.1;
     const wing = Math.sin(a.wingPhase || 0) * 0.55;
@@ -2653,6 +2816,7 @@
       else if (a.kind === "soldier") drawDetailedSoldier(fxCtx, a);
       else if (a.kind === "ufo") drawDetailedUfo(fxCtx, a);
       else if (a.kind === "dragon") drawDetailedDragon(fxCtx, a);
+      else if (a.kind === "anteater") drawDetailedAnteater(fxCtx, a);
       else drawDetailedAnt(fxCtx, a);
       drawAgentStatus(fxCtx, a);
     }
@@ -3897,6 +4061,11 @@
         spawnAnt(x, y, "dragon");
         soundFlameCrackle();
         beep(70, 0.12, "sawtooth", 0.06);
+        break;
+      case "anteater":
+        spawnAnt(x, y, "anteater");
+        soundBite("ant");
+        beep(200, 0.06, "triangle", 0.04);
         break;
     }
   }
