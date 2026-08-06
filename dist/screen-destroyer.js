@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.6.5";
+  const VERSION = "1.6.6";
   const Z = 2147483000;
 
   // ─── Background scenarios (10 scenic stages) ─────────────────────
@@ -48,7 +48,7 @@
     { id: "warrior",   name: "Swordman",    icon: "⚔️",  hotkey: "p", hint: "Human warrior — sword melee (on foot)" },
     { id: "humvee",    name: "Humvee",      icon: "🪖",  hotkey: "h", hint: "US military — convoy, only vs T-800/aliens" },
     { id: "ufo",       name: "Alien Disc",  icon: "🛸",  hotkey: "d", hint: "Flying saucer — abduct + energy shield" },
-    { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "Attacks all with fire breath" },
+    { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "8-bit fire dragon — attacks all" },
     { id: "anteater",  name: "Anteater",    icon: "🦡",  hotkey: "s", hint: "Oso hormiguero — eats ants & worms" },
     { id: "jesus",     name: "Jesus",       icon: "✝️",  hotkey: "j", hint: "Revives fallen · converts demons" },
     { id: "demon",     name: "Demon",       icon: "😈",  hotkey: "m", hint: "Attacks all — blind to Jesus" },
@@ -4242,68 +4242,180 @@
     f.restore();
   }
 
+  /**
+   * 8-bit / pixel-art dragon (inspired by classic retro game dragons —
+   * blocky side-view sprite with membrane wings, snout, belly, fire breath).
+   * Original redraw for the game; not stock assets.
+   */
   function drawDetailedDragon(f, a) {
-    const s = (a.scale || 1) * 1.1;
-    const wing = Math.sin(a.wingPhase || 0) * 0.55;
+    const s = (a.scale || 1) * 1.35;
+    const wingFlap = Math.sin(a.wingPhase || 0);
+    const wingUp = wingFlap > 0 ? 1 : 0;
+    const breath = a.breathT || 0;
     f.save();
     f.translate(a.x, a.y);
     f.rotate(a.angle);
     f.scale(s, s);
-    f.fillStyle = "rgba(0,0,0,0.3)";
-    f.beginPath();
-    f.ellipse(0, 14, 26, 7, 0, 0, Math.PI * 2);
-    f.fill();
-    // wings
-    f.fillStyle = "rgba(40,120,60,0.85)";
-    f.beginPath();
-    f.moveTo(-4, -4);
-    f.quadraticCurveTo(-20, -28 - wing * 20, -36, -6 + wing * 8);
-    f.quadraticCurveTo(-18, -8, -4, 2);
-    f.fill();
-    f.beginPath();
-    f.moveTo(-4, -4);
-    f.quadraticCurveTo(8, -30 - wing * 18, 28, -10 + wing * 6);
-    f.quadraticCurveTo(10, -6, -2, 2);
-    f.fill();
-    // body
-    const body = f.createLinearGradient(-20, -10, 20, 10);
-    body.addColorStop(0, "#1a5a28");
-    body.addColorStop(0.5, "#2d8a3e");
-    body.addColorStop(1, "#0f3a18");
-    f.fillStyle = body;
-    f.beginPath();
-    f.ellipse(0, 0, 22, 11, 0, 0, Math.PI * 2);
-    f.fill();
-    // head
-    f.fillStyle = "#247a34";
-    f.beginPath();
-    f.ellipse(20, -2, 10, 7, 0.1, 0, Math.PI * 2);
-    f.fill();
-    // jaw / fire glow when breathing
-    if ((a.breathT || 0) > 0) {
-      f.fillStyle = "rgba(255,140,40,0.85)";
-      f.beginPath();
-      f.ellipse(30, 0, 8 + a.breathT * 0.4, 4, 0, 0, Math.PI * 2);
-      f.fill();
+    f.imageSmoothingEnabled = false;
+
+    // pixel helper
+    function px(x, y, w, h, col) {
+      f.fillStyle = col;
+      f.fillRect(x, y, w, h);
     }
-    // eye
-    f.fillStyle = "#ff3030";
-    f.beginPath();
-    f.arc(24, -4, 2, 0, Math.PI * 2);
-    f.fill();
-    // tail
-    f.strokeStyle = "#1a5a28";
-    f.lineWidth = 5;
-    f.lineCap = "round";
-    f.beginPath();
-    f.moveTo(-20, 0);
-    f.quadraticCurveTo(-34, 8 + Math.sin(a.wingPhase || 0) * 4, -42, 2);
-    f.stroke();
+
+    // shadow (blocky)
+    f.globalAlpha = 0.3;
+    px(-14, 12, 36, 4, "#000");
+    f.globalAlpha = 1;
+
+    // palette: classic green/red 8-bit dragon
+    const D = "#0d4a1a"; // dark green
+    const M = "#1f8a30"; // mid green
+    const L = "#3cb84a"; // light green
+    const H = "#6ae060"; // highlight
+    const B = "#c8e070"; // belly
+    const BD = "#a0c040"; // belly dark
+    const W = "#2a1838"; // wing membrane dark purple
+    const WL = "#5a3068"; // wing light
+    const E = "#ff3030"; // eye
+    const HN = "#1a1010"; // horn/claw
+
+    // ── Wings (pixel membrane, flap frame) ──
+    // back wing first
+    if (wingUp) {
+      // raised
+      px(-6, -18, 4, 8, W);
+      px(-10, -22, 6, 6, W);
+      px(-14, -24, 6, 4, WL);
+      px(-16, -20, 4, 6, W);
+      px(-12, -14, 4, 4, WL);
+      // bone spars
+      px(-4, -10, 3, 8, D);
+      px(-8, -16, 3, 6, D);
+    } else {
+      // lowered
+      px(-4, -4, 4, 10, W);
+      px(-10, 0, 8, 6, W);
+      px(-16, 2, 8, 4, WL);
+      px(-18, 4, 6, 4, W);
+      px(-12, 6, 6, 3, WL);
+      px(-4, -2, 3, 8, D);
+      px(-8, 0, 3, 6, D);
+    }
+    // front wing (larger, over body)
+    if (wingUp) {
+      px(2, -20, 5, 10, W);
+      px(4, -26, 8, 8, W);
+      px(8, -28, 8, 5, WL);
+      px(12, -24, 6, 8, W);
+      px(6, -16, 6, 5, WL);
+      px(2, -12, 4, 8, D);
+      px(6, -18, 3, 6, D);
+      px(10, -22, 3, 5, D);
+    } else {
+      px(2, -6, 5, 12, W);
+      px(4, 2, 10, 8, W);
+      px(10, 6, 10, 5, WL);
+      px(14, 8, 8, 4, W);
+      px(6, 8, 8, 3, WL);
+      px(2, -4, 4, 10, D);
+      px(6, 0, 3, 8, D);
+      px(10, 4, 3, 6, D);
+    }
+
+    // ── Tail (segmented pixels) ──
+    px(-18, 0, 6, 5, M);
+    px(-22, 2, 6, 4, D);
+    px(-26, 0, 5, 4, M);
+    px(-30, -2, 5, 4, D);
+    px(-34, -4, 5, 4, M);
+    // tail tip / spade
+    px(-38, -6, 4, 3, L);
+    px(-40, -8, 3, 3, HN);
+    px(-40, -4, 3, 2, HN);
+
+    // ── Legs ──
+    px(-8, 6, 5, 6, D);
+    px(-7, 11, 4, 3, HN);
+    px(4, 6, 5, 6, M);
+    px(5, 11, 4, 3, HN);
+    // claws
+    px(-8, 13, 2, 2, HN);
+    px(-5, 13, 2, 2, HN);
+    px(4, 13, 2, 2, HN);
+    px(7, 13, 2, 2, HN);
+
+    // ── Body (chunky oval of rects) ──
+    px(-12, -6, 22, 12, M);
+    px(-10, -8, 18, 3, L);
+    px(-14, -4, 4, 8, D);
+    px(8, -4, 4, 8, L);
+    // belly scales (pixel rows)
+    px(-8, 0, 16, 3, B);
+    px(-6, 3, 12, 3, BD);
+    px(-4, 6, 8, 2, B);
+    // scale pattern dots
+    px(-6, -4, 2, 2, D);
+    px(0, -5, 2, 2, D);
+    px(4, -3, 2, 2, D);
+    px(-2, -2, 2, 2, H);
+
+    // ── Neck ──
+    px(8, -6, 8, 6, M);
+    px(10, -8, 6, 3, L);
+    px(12, -4, 6, 4, M);
+
+    // ── Head (classic pixel snout) ──
+    px(14, -10, 10, 10, M);
+    px(16, -12, 8, 3, L);
+    px(18, -8, 10, 6, M);
+    // snout
+    px(24, -6, 8, 5, L);
+    px(28, -5, 4, 3, H);
+    // nostrils
+    px(30, -5, 2, 2, D);
+    // jaw
+    px(18, -2, 10, 3, D);
+    px(22, 0, 8, 2, D);
+    // teeth
+    px(24, -2, 2, 2, "#fff8e0");
+    px(28, -2, 2, 2, "#fff8e0");
+    // horns (blocky)
+    px(16, -16, 3, 5, HN);
+    px(14, -18, 3, 3, HN);
+    px(20, -15, 3, 4, HN);
+    px(22, -17, 2, 3, HN);
+    // ear fin
+    px(14, -12, 3, 3, WL);
+    // eye (angry red pixel)
+    px(20, -9, 3, 3, "#111");
+    px(21, -9, 2, 2, E);
+    // brow ridge
+    px(18, -11, 5, 2, D);
+
+    // ── 8-bit fire breath when attacking ──
+    if (breath > 0) {
+      const fl = breath / 16;
+      // outer orange
+      px(32, -6, 6 + fl * 4, 4, "#ff6020");
+      px(36, -8, 8 + fl * 6, 3, "#ff4010");
+      px(38, -4, 10 + fl * 8, 3, "#ff8020");
+      // mid yellow
+      px(34, -5, 8 + fl * 5, 2, "#ffc040");
+      px(40, -6, 6 + fl * 4, 2, "#ffe060");
+      // core white-hot
+      px(36, -5, 4 + fl * 2, 2, "#fff8c0");
+      // rising embers
+      px(42 + (a.age % 5), -10, 2, 2, "#ff6020");
+      px(46 + ((a.age * 3) % 7), -3, 2, 2, "#ffc040");
+      px(44, 0, 3, 2, "#ff4010");
+    }
+
+    // HP bar
     if (a.maxHp && a.hp < a.maxHp) {
-      f.fillStyle = "rgba(0,0,0,0.5)";
-      f.fillRect(-14, -28, 28, 3);
-      f.fillStyle = "#f84";
-      f.fillRect(-14, -28, 28 * Math.max(0, a.hp / a.maxHp), 3);
+      px(-12, -32, 24, 3, "rgba(0,0,0,0.55)");
+      px(-12, -32, 24 * Math.max(0, a.hp / a.maxHp), 3, "#f84");
     }
     f.restore();
   }
