@@ -193,7 +193,7 @@
     </section>
 
     <footer>
-      Screen Destroyer v1.7.2 · digital clock · optimized flamethrower
+      Screen Destroyer v1.7.3 · mute (M) · digital clock
     </footer>
   </div>
 
@@ -204,7 +204,7 @@
       var s = document.createElement("script");
       s.src = local
         ? "dist/screen-destroyer.js"
-        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@1dabec0/dist/screen-destroyer.js";
+        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@1898fba/dist/screen-destroyer.js";
       s.onload = function () {
         window.__sdBoot && window.__sdBoot();
       };
@@ -216,7 +216,7 @@
     const SOUND_BASE =
       /localhost|127\.0\.0\.1|file:/.test(location.origin + location.protocol)
         ? "Sound/"
-        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@1dabec0/Sound/";
+        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@1898fba/Sound/";
 
     window.__sdBoot = function () {
       function launchSD(extra) {
