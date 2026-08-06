@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.6.4";
+  const VERSION = "1.6.5";
   const Z = 2147483000;
 
   // ─── Background scenarios (10 scenic stages) ─────────────────────
@@ -50,7 +50,8 @@
     { id: "ufo",       name: "Alien Disc",  icon: "🛸",  hotkey: "d", hint: "Flying saucer — abduct + energy shield" },
     { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "Attacks all with fire breath" },
     { id: "anteater",  name: "Anteater",    icon: "🦡",  hotkey: "s", hint: "Oso hormiguero — eats ants & worms" },
-    { id: "jesus",     name: "Jesus",       icon: "✝️",  hotkey: "j", hint: "Revives the fallen one by one" },
+    { id: "jesus",     name: "Jesus",       icon: "✝️",  hotkey: "j", hint: "Revives fallen · converts demons" },
+    { id: "demon",     name: "Demon",       icon: "😈",  hotkey: "m", hint: "Attacks all — blind to Jesus" },
   ];
 
   // Sample files in /Sound (relative to page or options.soundBase)
@@ -1150,6 +1151,23 @@
         aura: 0,
         halo: 0,
         raiseHand: 0,
+        convertT: 0,
+      };
+    } else if (k === "demon") {
+      // Sees everyone except Jesus — hellfire attacks
+      base = {
+        speed: 1.45 + Math.random() * 0.25,
+        eatSize: 0,
+        hitR: 18,
+        scale: 1.3,
+        shootCooldown: 0,
+        huntRange: 9999,
+        stepPhase: 0,
+        hp: 14,
+        maxHp: 14,
+        damage: 1.4,
+        wingPhase: 0,
+        clawT: 0,
       };
     } else {
       base = {
@@ -1173,6 +1191,7 @@
       dragon: 1,
       anteater: 1,
       jesus: 1,
+      demon: 1,
     };
     agents.push({
       kind: k,
@@ -1200,7 +1219,7 @@
   }
   /** Humvee/soldier enemies */
   function isHumveeEnemy(k) {
-    return k === "optimus" || isAlienKind(k);
+    return k === "optimus" || isAlienKind(k) || k === "demon";
   }
 
   /** Deal damage; returns true if killed */
@@ -1441,7 +1460,7 @@
         a.angle += (Math.random() - 0.5) * 0.08;
       }
 
-      // ── Jesus: revives fallen one by one with holy animation ──
+      // ── Jesus: revives fallen one-by-one · converts demons to swordmen ──
       if (a.kind === "jesus") {
         a.stepPhase = (a.stepPhase || 0) + 0.12;
         a.aura = (a.aura || 0) + 0.08;
@@ -1450,12 +1469,35 @@
         if (a.reviveT > 0) {
           a.reviveT--;
           a.raiseHand = 1;
-          // hold still while blessing
-          a.state = "revive";
+          a.state = a.convertT ? "convert" : "revive";
+          if (a.convertT > 0) a.convertT--;
           clampAgentBounds(a, w, h);
           continue;
         }
         a.raiseHand = 0;
+        a.convertT = 0;
+
+        // Priority: convert demons (Jesus is invisible to them — walks up and redeems)
+        const demon = findNearestAgent(a, (p) => p.kind === "demon");
+        if (demon && a.reviveCd <= 0) {
+          const desired = Math.atan2(demon.agent.y - a.y, demon.agent.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.16);
+          a.state = "hunt";
+          if (demon.dist > 46) {
+            a.x += Math.cos(a.angle) * a.speed * 1.15;
+            a.y += Math.sin(a.angle) * a.speed * 1.15;
+          } else {
+            startConvertDemonEffect(demon.agent, a);
+            a.reviveT = 72;
+            a.convertT = 72;
+            a.reviveCd = 12;
+            a.raiseHand = 1;
+            beep(784, 0.1, "sine", 0.06);
+          }
+          clampAgentBounds(a, w, h);
+          continue;
+        }
+
         const next = findNearestGrave(a.x, a.y);
         if (next && a.reviveCd <= 0) {
           const desired = Math.atan2(next.grave.y - a.y, next.grave.x - a.x);
@@ -1465,7 +1507,6 @@
             a.x += Math.cos(a.angle) * a.speed;
             a.y += Math.sin(a.angle) * a.speed;
           } else {
-            // begin resurrection of this one only
             const g = graves.splice(next.index, 1)[0];
             if (g) {
               startReviveEffect(g, a);
@@ -1481,6 +1522,57 @@
           a.angle += a.turn || 0;
           a.x += Math.cos(a.angle) * a.speed * 0.45;
           a.y += Math.sin(a.angle) * a.speed * 0.45;
+        }
+        clampAgentBounds(a, w, h);
+        continue;
+      }
+
+      // ── Demon: attacks ALL except Jesus (cannot see Him) ──
+      if (a.kind === "demon") {
+        a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
+        if (a.clawT > 0) a.clawT--;
+        a.wingPhase = (a.wingPhase || 0) + 0.22;
+        a.stepPhase = a.wingPhase;
+        // Blind to Jesus — never targets him
+        const prey = findNearestAgent(
+          a,
+          (p) => p.kind !== "demon" && p.kind !== "jesus"
+        );
+        if (prey) {
+          const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.18);
+          a.state = "hunt";
+          const walk = prey.dist > 50 ? a.speed * 1.15 : a.speed * 0.6;
+          a.x += Math.cos(a.angle) * walk;
+          a.y += Math.sin(a.angle) * walk;
+          // hellfire bolts
+          if (a.shootCooldown <= 0 && prey.dist < 320) {
+            a.shootCooldown = 16 + Math.floor(Math.random() * 10);
+            const ang = a.angle + (Math.random() - 0.5) * 0.1;
+            spawnProjectile(
+              a.x + Math.cos(a.angle) * 16,
+              a.y + Math.sin(a.angle) * 16,
+              ang,
+              "demon",
+              "demon",
+              a.damage || 1.4
+            );
+            beep(90, 0.05, "sawtooth", 0.05);
+            soundFlameCrackle();
+          }
+          // claw melee
+          if (prey.dist < 32) {
+            a.clawT = 8;
+            damageAgent(prey.agent, (a.damage || 1.4) + 0.5, "slash");
+            applyBurn(prey.agent, { hitDmg: 0.15, duration: 90 });
+            paintCircle(prey.agent.x, prey.agent.y, 6, "#000");
+          }
+        } else {
+          a.state = "walk";
+          if (Math.random() < 0.02) a.turn = (Math.random() - 0.5) * 0.08;
+          a.angle += a.turn || 0;
+          a.x += Math.cos(a.angle) * a.speed * 0.55;
+          a.y += Math.sin(a.angle) * a.speed * 0.55;
         }
         clampAgentBounds(a, w, h);
         continue;
@@ -1841,7 +1933,7 @@
         a.swingCooldown = Math.max(0, (a.swingCooldown || 0) - 1);
         if (a.slashT > 0) a.slashT--;
         a.stepPhase = (a.stepPhase || 0) + 0.24;
-        // allies with humvee — eat anteaters; can't reach flying disc well
+        // allies with humvee — eat anteaters; fight demons; can't reach flying disc well
         const prey = findNearestAgent(
           a,
           (p) =>
@@ -1851,6 +1943,7 @@
             p.kind === "optimus" ||
             p.kind === "dragon" ||
             p.kind === "anteater" ||
+            p.kind === "demon" ||
             (p.kind === "ufo" && Math.hypot(p.x - a.x, p.y - a.y) < 50)
         );
         if (prey) {
@@ -1876,6 +1969,7 @@
                 t.kind !== "optimus" &&
                 t.kind !== "dragon" &&
                 t.kind !== "anteater" &&
+                t.kind !== "demon" &&
                 t.kind !== "ufo"
               ) {
                 continue;
@@ -1891,7 +1985,8 @@
                 const dmg =
                   (a.damage || 4) +
                   (t.kind === "swarm" ? 2 : 0) +
-                  (t.kind === "anteater" ? 1 : 0);
+                  (t.kind === "anteater" ? 1 : 0) +
+                  (t.kind === "demon" ? 1.5 : 0);
                 damageAgent(t, dmg, "slash");
                 paintLine(a.x, a.y, t.x, t.y, 2.5, "#000");
               }
@@ -2234,6 +2329,149 @@
     } catch (_) {}
   }
 
+  /** Jesus converts a demon into a swordman with a holy purge animation */
+  function startConvertDemonEffect(demon, jesus) {
+    if (!demon || demon.kind !== "demon") return;
+    const dx = demon.x;
+    const dy = demon.y;
+    const particles = [];
+    for (let i = 0; i < 36; i++) {
+      const ang = (i / 36) * Math.PI * 2;
+      particles.push({
+        x: dx,
+        y: dy,
+        vx: Math.cos(ang) * (1.5 + Math.random() * 3),
+        vy: Math.sin(ang) * (1.5 + Math.random() * 3) - 1,
+        life: 35 + Math.random() * 25,
+        maxLife: 45,
+        r: 1.5 + Math.random() * 3,
+        gold: Math.random() > 0.4,
+      });
+    }
+    // freeze demon in place during convert
+    demon.freezeTimer = 80;
+    demon.convertLock = true;
+    const conv = {
+      t: 0,
+      maxT: 70,
+      particles: particles,
+      demonRef: demon,
+      update: function (e) {
+        e.t++;
+        if (jesus && agents.indexOf(jesus) >= 0) {
+          e.jx = jesus.x;
+          e.jy = jesus.y;
+        }
+        // keep demon stunned
+        if (e.demonRef && agents.indexOf(e.demonRef) >= 0) {
+          e.demonRef.x = dx;
+          e.demonRef.y = dy;
+          e.demonRef.freezeTimer = 4;
+          e.demonRef.shootCooldown = 99;
+        }
+        for (let i = e.particles.length - 1; i >= 0; i--) {
+          const p = e.particles[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy -= 0.05;
+          p.life--;
+          if (p.life <= 0) e.particles.splice(i, 1);
+        }
+        // purge: remove demon, spawn swordman
+        if (e.t === 42) {
+          const idx = agents.indexOf(e.demonRef);
+          if (idx >= 0) {
+            // no grave for redeemed soul
+            agents.splice(idx, 1);
+          }
+          spawnAnt(dx, dy, "warrior");
+          const warr = agents[agents.length - 1];
+          if (warr) {
+            warr.hurtFlash = 16;
+            warr.slashT = 12;
+          }
+          soundHoly();
+          beep(880, 0.12, "sine", 0.06);
+          paintSoft(dx, dy, 22, 0.2);
+        }
+        if (e.t >= e.maxT) e.done = true;
+      },
+      draw: function (f) {
+        const e = conv;
+        const pulse = 0.5 + 0.5 * Math.sin(e.t * 0.3);
+        const sjx = e.jx != null ? e.jx : jesus.x;
+        const sjy = e.jy != null ? e.jy : jesus.y;
+        f.save();
+        // beam Jesus → demon
+        f.strokeStyle = "rgba(255,240,160," + (0.5 + 0.4 * pulse) + ")";
+        f.lineWidth = 3 + pulse * 4;
+        f.shadowColor = "#ffe060";
+        f.shadowBlur = 20;
+        f.beginPath();
+        f.moveTo(sjx, sjy - 12);
+        f.lineTo(dx, dy - 8);
+        f.stroke();
+
+        // cage of light around demon
+        const cageA = e.t < 42 ? e.t / 42 : Math.max(0, 1 - (e.t - 42) / 28);
+        f.strokeStyle = "rgba(255,220,100," + 0.7 * cageA + ")";
+        f.lineWidth = 2;
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2 + e.t * 0.08;
+          f.beginPath();
+          f.arc(dx, dy, 18 + pulse * 6, ang, ang + 0.7);
+          f.stroke();
+        }
+
+        // red→gold color shift orb
+        const t = Math.min(1, e.t / 42);
+        const r = Math.floor(180 * (1 - t) + 255 * t);
+        const g = Math.floor(30 * (1 - t) + 220 * t);
+        const b = Math.floor(30 * (1 - t) + 80 * t);
+        f.fillStyle = "rgba(" + r + "," + g + "," + b + "," + 0.45 * cageA + ")";
+        f.beginPath();
+        f.arc(dx, dy - 4, 14 + pulse * 5, 0, Math.PI * 2);
+        f.fill();
+
+        // cross stamp
+        f.strokeStyle = "rgba(255,255,220," + 0.85 * cageA + ")";
+        f.lineWidth = 3;
+        f.beginPath();
+        f.moveTo(dx, dy - 28);
+        f.lineTo(dx, dy + 10);
+        f.moveTo(dx - 14, dy - 10);
+        f.lineTo(dx + 14, dy - 10);
+        f.stroke();
+
+        // horn-break particles
+        for (let i = 0; i < e.particles.length; i++) {
+          const p = e.particles[i];
+          const al = Math.max(0, p.life / p.maxLife);
+          f.fillStyle = p.gold
+            ? "rgba(255,230,120," + al + ")"
+            : "rgba(255,60,40," + al * (1 - t) + ")";
+          f.beginPath();
+          f.arc(p.x, p.y, p.r * al, 0, Math.PI * 2);
+          f.fill();
+        }
+
+        // flash at conversion
+        if (e.t >= 38 && e.t <= 48) {
+          const fl = 1 - Math.abs(e.t - 43) / 5;
+          f.fillStyle = "rgba(255,255,230," + 0.55 * fl + ")";
+          f.beginPath();
+          f.arc(dx, dy - 6, 40 + fl * 55, 0, Math.PI * 2);
+          f.fill();
+        }
+        f.shadowBlur = 0;
+        f.restore();
+      },
+    };
+    conv.jx = jesus.x;
+    conv.jy = jesus.y;
+    effects.push(conv);
+  }
+
   function startReviveEffect(grave, jesus) {
     const particles = [];
     for (let i = 0; i < 28; i++) {
@@ -2483,6 +2721,7 @@
         else if (d.kind === "humvee") f.fillStyle = "rgba(80,100,50," + bf + ")";
         else if (d.kind === "dragon") f.fillStyle = "rgba(40,140,50," + bf + ")";
         else if (d.kind === "anteater") f.fillStyle = "rgba(120,80,40," + bf + ")";
+        else if (d.kind === "demon") f.fillStyle = "rgba(200,20,30," + bf + ")";
         else f.fillStyle = "rgba(40,20,12," + bf + ")";
         f.beginPath();
         f.arc(b.x, b.y, b.r, 0, Math.PI * 2);
@@ -3205,16 +3444,17 @@
 
   // ─── Projectiles (alien / T-800 / humvee) ─────────────────────────
   function spawnProjectile(x, y, angle, kind, ownerKind, damage) {
-    const speed = kind === "alien" ? 6.8 : kind === "humvee" ? 12.5 : 13;
+    const speed =
+      kind === "alien" ? 6.8 : kind === "humvee" ? 12.5 : kind === "demon" ? 8.5 : 13;
     projectiles.push({
       x,
       y,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
-      life: kind === "alien" ? 48 : 52,
+      life: kind === "alien" ? 48 : kind === "demon" ? 44 : 52,
       kind,
       ownerKind: ownerKind || kind,
-      r: kind === "alien" ? 3.2 : kind === "humvee" ? 2.8 : 3.5,
+      r: kind === "alien" ? 3.2 : kind === "humvee" ? 2.8 : kind === "demon" ? 4 : 3.5,
       damage:
         damage != null
           ? damage
@@ -3222,7 +3462,9 @@
             ? 1
             : kind === "humvee"
               ? 1.2
-              : 1,
+              : kind === "demon"
+                ? 1.4
+                : 1,
     });
     if (projectiles.length > 300) projectiles.splice(0, projectiles.length - 300);
   }
@@ -3231,20 +3473,23 @@
     if (!a) return false;
     // friendly fire rules
     if (p.kind === "alien" && (a.kind === "swarm" || a.kind === "ufo")) return false;
+    if (p.kind === "demon" && (a.kind === "demon" || a.kind === "jesus")) return false;
     if (p.kind === "t800" && (a.kind === "optimus" || a.kind === "anteater" || a.kind === "jesus"))
       return false;
     if (p.kind === "humvee") {
-      // military only hits T-800 + aliens (+ dragon if in way); ally of anteater/jesus
+      // military only hits T-800 + aliens + demons; ally of anteater/jesus
       return (
         a.kind === "optimus" ||
         a.kind === "swarm" ||
         a.kind === "ufo" ||
-        a.kind === "dragon"
+        a.kind === "dragon" ||
+        a.kind === "demon"
       );
     }
     if (p.kind === "t800")
       return a.kind !== "optimus" && a.kind !== "anteater" && a.kind !== "jesus";
     if (p.kind === "alien") return a.kind !== "swarm" && a.kind !== "ufo";
+    if (p.kind === "demon") return a.kind !== "demon" && a.kind !== "jesus";
     return true;
   }
 
@@ -3264,8 +3509,11 @@
         if (!projectileCanHit(p, a)) continue;
         const hitPad = p.kind === "t800" || p.kind === "humvee" ? 3 : 0;
         if (Math.hypot(a.x - p.x, a.y - p.y) <= (a.hitR || 8) + p.r + hitPad) {
-          damageAgent(a, p.damage || 1, p.kind === "alien" ? "laser" : "blast");
-          paintCircle(p.x, p.y, p.kind === "alien" ? 5 : 4, "#000");
+          const cause =
+            p.kind === "alien" ? "laser" : p.kind === "demon" ? "burn" : "blast";
+          damageAgent(a, p.damage || 1, cause);
+          if (p.kind === "demon") applyBurn(a, { hitDmg: 0.1, duration: 80 });
+          paintCircle(p.x, p.y, p.kind === "alien" ? 5 : p.kind === "demon" ? 6 : 4, "#000");
           hit = true;
           break;
         }
@@ -3307,6 +3555,18 @@
         f.beginPath();
         f.arc(p.x, p.y, 1.6, 0, Math.PI * 2);
         f.fill();
+      } else if (p.kind === "demon") {
+        f.fillStyle = "rgba(255,40,20,0.9)";
+        f.shadowColor = "#f40";
+        f.shadowBlur = 10;
+        f.beginPath();
+        f.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        f.fill();
+        f.fillStyle = "rgba(255,200,40,0.95)";
+        f.beginPath();
+        f.arc(p.x, p.y, 2, 0, Math.PI * 2);
+        f.fill();
+        f.shadowBlur = 0;
       } else {
         f.strokeStyle = "rgba(255,60,40,0.95)";
         f.shadowColor = "#f40";
@@ -3537,6 +3797,115 @@
     f.fill();
     f.fillStyle = "#2a2a2a";
     f.fillRect(3, -10, 10, 2.5);
+    f.restore();
+  }
+
+  function drawDetailedDemon(f, a) {
+    const s = (a.scale || 1) * 1.2;
+    const wing = Math.sin(a.wingPhase || 0) * 0.5;
+    const claw = a.clawT || 0;
+    f.save();
+    f.translate(a.x, a.y);
+    f.rotate(a.angle);
+    f.scale(s, s);
+    // shadow
+    f.fillStyle = "rgba(80,0,0,0.35)";
+    f.beginPath();
+    f.ellipse(0, 12, 14, 4, 0, 0, Math.PI * 2);
+    f.fill();
+    // bat wings
+    f.fillStyle = "rgba(80,10,20,0.9)";
+    f.beginPath();
+    f.moveTo(-2, -4);
+    f.quadraticCurveTo(-22, -22 - wing * 14, -30, 2 + wing * 6);
+    f.quadraticCurveTo(-16, -2, -2, 2);
+    f.fill();
+    f.beginPath();
+    f.moveTo(2, -4);
+    f.quadraticCurveTo(18, -24 - wing * 12, 28, 0 + wing * 5);
+    f.quadraticCurveTo(12, -2, 2, 2);
+    f.fill();
+    // legs
+    f.fillStyle = "#4a1018";
+    f.fillRect(-6, 4, 4, 9);
+    f.fillRect(2, 4, 4, 9);
+    // hooves
+    f.fillStyle = "#1a0808";
+    f.fillRect(-6.5, 12, 5, 2.5);
+    f.fillRect(1.5, 12, 5, 2.5);
+    // body
+    const body = f.createLinearGradient(-10, -12, 10, 10);
+    body.addColorStop(0, "#8a1020");
+    body.addColorStop(0.5, "#5a0810");
+    body.addColorStop(1, "#2a0408");
+    f.fillStyle = body;
+    f.beginPath();
+    f.ellipse(0, -1, 11, 10, 0, 0, Math.PI * 2);
+    f.fill();
+    // claws / arms
+    f.fillStyle = "#6a1018";
+    f.fillRect(-14, -4, 8, 4);
+    f.fillRect(6, -5, 10 + claw * 0.4, 4);
+    f.fillStyle = "#ff4020";
+    f.beginPath();
+    f.moveTo(16 + claw * 0.4, -5);
+    f.lineTo(22 + claw * 0.6, -7);
+    f.lineTo(16 + claw * 0.4, -2);
+    f.fill();
+    // head
+    f.fillStyle = "#7a1420";
+    f.beginPath();
+    f.ellipse(0, -15, 7.5, 7, 0, 0, Math.PI * 2);
+    f.fill();
+    // horns
+    f.fillStyle = "#2a0808";
+    f.beginPath();
+    f.moveTo(-5, -20);
+    f.lineTo(-9, -30);
+    f.lineTo(-3, -21);
+    f.fill();
+    f.beginPath();
+    f.moveTo(5, -20);
+    f.lineTo(9, -30);
+    f.lineTo(3, -21);
+    f.fill();
+    // glowing eyes
+    f.fillStyle = "#ff2010";
+    f.shadowColor = "#ff4000";
+    f.shadowBlur = 8;
+    f.beginPath();
+    f.arc(-2.8, -16, 1.6, 0, Math.PI * 2);
+    f.arc(2.8, -16, 1.6, 0, Math.PI * 2);
+    f.fill();
+    f.shadowBlur = 0;
+    // snarl
+    f.fillStyle = "#1a0808";
+    f.beginPath();
+    f.ellipse(0, -11, 3, 2, 0, 0, Math.PI * 2);
+    f.fill();
+    f.fillStyle = "#fff";
+    f.fillRect(-2.5, -12, 1.2, 2);
+    f.fillRect(1.2, -12, 1.2, 2);
+    // tail
+    f.strokeStyle = "#5a0810";
+    f.lineWidth = 3;
+    f.lineCap = "round";
+    f.beginPath();
+    f.moveTo(-10, 4);
+    f.quadraticCurveTo(-22, 10, -26, 4);
+    f.stroke();
+    f.fillStyle = "#ff3010";
+    f.beginPath();
+    f.moveTo(-26, 4);
+    f.lineTo(-30, 0);
+    f.lineTo(-28, 8);
+    f.fill();
+    if (a.maxHp && a.hp < a.maxHp) {
+      f.fillStyle = "rgba(0,0,0,0.5)";
+      f.fillRect(-10, -34, 20, 3);
+      f.fillStyle = "#f33";
+      f.fillRect(-10, -34, 20 * Math.max(0, a.hp / a.maxHp), 3);
+    }
     f.restore();
   }
 
@@ -3962,6 +4331,7 @@
       else if (a.kind === "dragon") drawDetailedDragon(fxCtx, a);
       else if (a.kind === "anteater") drawDetailedAnteater(fxCtx, a);
       else if (a.kind === "jesus") drawDetailedJesus(fxCtx, a);
+      else if (a.kind === "demon") drawDetailedDemon(fxCtx, a);
       else drawDetailedAnt(fxCtx, a);
       drawAgentStatus(fxCtx, a);
     }
@@ -5215,6 +5585,11 @@
       case "jesus":
         spawnAnt(x, y, "jesus");
         soundHoly();
+        break;
+      case "demon":
+        spawnAnt(x, y, "demon");
+        soundFlameCrackle();
+        beep(70, 0.1, "sawtooth", 0.06);
         break;
     }
   }
