@@ -125,17 +125,35 @@
   let iceNodes = null;
   let audioUnlocked = false;
   let clockTimer = null; // top-right digital clock
+  let soundMuted = false; // user mute (UI / M key); persists in localStorage
+
+  try {
+    soundMuted = localStorage.getItem("sd-muted") === "1";
+  } catch (_) {}
 
   // ─── Public API ───────────────────────────────────────────────────
   const API = {
     version: VERSION,
     tools: TOOLS.map((t) => ({ id: t.id, name: t.name, icon: t.icon, hotkey: t.hotkey })),
     backgrounds: BACKGROUNDS.map((b) => ({ id: b.id, name: b.name, icon: b.icon })),
+    /** true when audio is allowed to play */
+    isMuted() {
+      return !!soundMuted || options.sound === false;
+    },
+    setMuted(m) {
+      setSoundMuted(!!m);
+      return API;
+    },
+    toggleMute() {
+      setSoundMuted(!soundMuted);
+      return API.isMuted();
+    },
     launch(opts) {
       options = Object.assign(
         {
           sound: true,
           soundBase: null, // e.g. "Sound/" or full CDN path
+          muted: null, // force mute on launch (null = keep localStorage preference)
           startTool: "ants",
           showHints: true,
           onVictory: null,
@@ -145,6 +163,8 @@
         },
         opts || {}
       );
+      if (options.muted === true) soundMuted = true;
+      if (options.muted === false) soundMuted = false;
       if (running) return API;
       // resolve starting background
       if (options.background != null) {
@@ -6925,6 +6945,12 @@
       brush = Math.min(80, brush + 4);
       updateBrushUI();
     }
+    // M = mute / unmute all sound
+    if (k === "m" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setSoundMuted(!soundMuted);
+      return;
+    }
     // B = open scene picker / cycle background with Shift+B
     if (k === "b" && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
@@ -7020,6 +7046,7 @@
           <div class="sd-progress-bar"><div id="sd-bar" class="sd-progress-fill"></div></div>
         </div>
         <div class="sd-actions">
+          <button type="button" class="sd-btn" id="sd-mute" title="Mute / unmute (M)">🔊 Sound</button>
           <button type="button" class="sd-btn" id="sd-bg-toggle" title="Background scenes">🖼️ Scene</button>
           <button type="button" class="sd-btn" id="sd-reset" title="Reset">↺ Reset</button>
           <button type="button" class="sd-btn sd-btn-exit" id="sd-exit" title="Exit (Esc)">✕ Exit</button>
@@ -7094,6 +7121,10 @@
         if (p) p.hidden = !bgPanelOpen;
         panel.querySelector("#sd-bg-toggle").classList.toggle("active", bgPanelOpen);
       });
+      panel.querySelector("#sd-mute").addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        setSoundMuted(!soundMuted);
+      });
       panel.querySelector("#sd-exit").addEventListener("click", (ev) => {
         ev.stopPropagation();
         shutdown();
@@ -7107,6 +7138,7 @@
       refreshToolbar();
       refreshBgPicker();
       updateBrushUI();
+      refreshMuteUI();
     });
 
     return panel;
@@ -7237,7 +7269,8 @@
 
   // ─── Audio (Sound/ samples via Web Audio + synth fallback) ────────
   function ensureAudio() {
-    if (!options.sound) return null;
+    // honor mute + options.sound=false (all synths/samples go through here)
+    if (!soundOn()) return null;
     try {
       if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (audioCtx.state === "suspended") {
@@ -7251,6 +7284,36 @@
     } catch (_) {
       return null;
     }
+  }
+
+  /** Audio allowed: options.sound on and user not muted */
+  function soundOn() {
+    return options.sound !== false && !soundMuted;
+  }
+
+  function setSoundMuted(m) {
+    soundMuted = !!m;
+    try {
+      localStorage.setItem("sd-muted", soundMuted ? "1" : "0");
+    } catch (_) {}
+    if (soundMuted) {
+      stopChainsawHum();
+      stopFlameHum();
+      stopIceHum();
+    }
+    refreshMuteUI();
+  }
+
+  function refreshMuteUI() {
+    if (!ui) return;
+    const btn = ui.querySelector("#sd-mute");
+    if (!btn) return;
+    const off = !soundOn();
+    btn.classList.toggle("active", off);
+    btn.classList.toggle("sd-btn-muted", off);
+    btn.textContent = off ? "🔇 Muted" : "🔊 Sound";
+    btn.title = off ? "Unmute sound (M)" : "Mute sound (M)";
+    btn.setAttribute("aria-pressed", off ? "true" : "false");
   }
 
   function detectSoundBase() {
@@ -7316,7 +7379,7 @@
   }
 
   function preloadSfx() {
-    if (!options.sound) return;
+    if (!soundOn()) return;
     ensureAudio();
     Object.keys(SFX_FILES).forEach(loadSfxBuffer);
   }
@@ -7348,7 +7411,7 @@
    * until Web Audio buffers finish loading (critical for ants / gun / laser).
    */
   function playSfx(key, opts) {
-    if (!options.sound) return false;
+    if (!soundOn()) return false;
     if (!SFX_FILES[key]) return false;
     const o = opts || {};
     const minGap = o.minGap != null ? o.minGap : 40;
@@ -7426,6 +7489,7 @@
   }
 
   function beep(freq, dur, type, gain) {
+    if (!soundOn()) return;
     const ac = ensureAudio();
     if (!ac) return;
     try {
@@ -7451,6 +7515,7 @@
   }
 
   function playAntBiteSynth() {
+    if (!soundOn()) return;
     const ac = ensureAudio();
     if (!ac) return;
     try {
@@ -7479,6 +7544,7 @@
   }
 
   function playLaserSynth() {
+    if (!soundOn()) return;
     const ac = ensureAudio();
     if (!ac) return;
     try {
@@ -7500,6 +7566,7 @@
   }
 
   function soundSword() {
+    if (!soundOn()) return;
     const ac = ensureAudio();
     if (!ac) return;
     try {
@@ -7528,7 +7595,7 @@
   }
 
   function startFlameHum() {
-    if (!options.sound) return;
+    if (!soundOn()) return;
     if (flameNodes) return;
     const ac = ensureAudio();
     if (!ac) return;
@@ -7603,6 +7670,7 @@
 
   /** Short crackle pops while flamethrower sprays */
   function soundFlameCrackle() {
+    if (!soundOn()) return;
     const ac = ensureAudio();
     if (!ac) return;
     try {
@@ -7626,7 +7694,7 @@
   }
 
   function startIceHum() {
-    if (!options.sound) return;
+    if (!soundOn()) return;
     if (iceNodes) return;
     const ac = ensureAudio();
     if (!ac) return;
@@ -7698,6 +7766,7 @@
   }
 
   function soundIceCrackle() {
+    if (!soundOn()) return;
     const ac = ensureAudio();
     if (!ac) return;
     try {
@@ -7774,6 +7843,7 @@
 
   /** Machine gun — synth always, sample layered when ready */
   function soundMachineGun() {
+    if (!soundOn()) return;
     const used = playSfx("machinegun", { volume: 0.6, minGap: 40, maxMs: 180 });
     const ac = ensureAudio();
     if (!ac) return;
@@ -7800,7 +7870,7 @@
   }
 
   function startChainsawHum() {
-    if (chainsawNodes || !options.sound) return;
+    if (chainsawNodes || !soundOn()) return;
     const ac = ensureAudio();
     if (!ac) return;
     try {
@@ -8144,6 +8214,13 @@
       }
       #screen-destroyer-root .sd-btn:hover { background: rgba(255,255,255,0.16); }
       #screen-destroyer-root .sd-btn-exit { border-color: rgba(255,80,100,0.5); color: #fbc; }
+      #screen-destroyer-root .sd-btn-muted {
+        border-color: rgba(255,180,80,0.55); color: #fdc;
+        background: rgba(80,40,10,0.55);
+      }
+      #screen-destroyer-root .sd-btn-muted.active {
+        border-color: rgba(255,160,60,0.7); background: rgba(90,45,12,0.7);
+      }
       #screen-destroyer-root .sd-toolbar {
         display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto;
         pointer-events: auto; padding: 4px 0 6px; scrollbar-width: thin;
