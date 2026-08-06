@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.7.4";
+  const VERSION = "1.7.6";
   const Z = 2147483000;
 
   // ─── Background scenarios (10 scenic stages) ─────────────────────
@@ -51,7 +51,7 @@
     { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "Fire dragon — attacks all · fireproof" },
     { id: "anteater",  name: "Anteater",    icon: "🦡",  hotkey: "s", hint: "Oso hormiguero — eats ants & worms" },
     { id: "jesus",     name: "Jesus",       icon: "✝️",  hotkey: "j", hint: "Revives fallen · converts demons" },
-    { id: "demon",     name: "Demon",       icon: "😈",  hotkey: "m", hint: "Attacks all — blind to Jesus" },
+    { id: "demon",     name: "Demon",       icon: "😈",  hotkey: "m", hint: "Tank hellfire — fire immune · high HP · blind to Jesus" },
     { id: "ironman",   name: "Iron Man",    icon: "🦾",  hotkey: "k", hint: "Follows mouse · repulsors · ally of Humvees" },
   ];
 
@@ -1185,18 +1185,20 @@
         convertT: 0,
       };
     } else if (k === "demon") {
-      // Sees everyone except Jesus — hellfire attacks
+      // Tank of hell — massive HP, fire immune, resists bullets
       base = {
-        speed: 1.45 + Math.random() * 0.25,
+        speed: 1.35 + Math.random() * 0.2,
         eatSize: 0,
-        hitR: 18,
-        scale: 1.3,
+        hitR: 20,
+        scale: 1.4,
         shootCooldown: 0,
         huntRange: 9999,
         stepPhase: 0,
-        hp: 14,
-        maxHp: 14,
-        damage: 1.4,
+        hp: 72,
+        maxHp: 72,
+        damage: 1.55,
+        armor: 0.38, // takes ~38% of non-fire damage
+        fireImmune: true,
         wingPhase: 0,
         clawT: 0,
       };
@@ -1368,6 +1370,18 @@
         if (cause === "laser" || cause === "slash") d *= 0.9;
       }
     }
+    // Demon: zero fire damage + heavy armor vs everything else
+    if (a.kind === "demon") {
+      if (cause === "burn" || cause === "fire") {
+        a.hurtFlash = 2;
+        return false; // fire does nothing
+      }
+      if (a.armor) {
+        d = Math.max(0.08, d * a.armor);
+        if (cause === "blast" || cause === "robot" || cause === "repulsor") d *= 0.75;
+        if (cause === "slash") d *= 0.85;
+      }
+    }
     // Dragon fire resistance (~94% vs fire/burn; still hurt by lasers, bullets, ice, etc.)
     if (a.kind === "dragon" && (cause === "burn" || cause === "fire")) {
       d *= 0.06;
@@ -1378,7 +1392,7 @@
     // knockback (light for burn DoT / almost none for armored T-800)
     if (cause !== "burn") {
       const kb =
-        a.kind === "optimus" || a.kind === "ironman"
+        a.kind === "optimus" || a.kind === "ironman" || a.kind === "demon"
           ? 1.2
           : a.kind === "humvee" || a.kind === "dragon" || a.kind === "ufo"
             ? 3
@@ -1446,6 +1460,12 @@
   /** Light progressive fire — small hit + burn status for a few seconds */
   function applyBurn(a, opts) {
     if (!a) return;
+    // Demon: fully fire immune — hellfire is home
+    if (a.kind === "demon" || a.fireImmune) {
+      a.freezeTimer = 0;
+      a.burnTimer = 0;
+      return;
+    }
     // Dragons are fireproof — no burn DoT, only a tiny spark of damage
     if (a.kind === "dragon") {
       const o = opts || {};
@@ -1477,6 +1497,7 @@
     const o = opts || {};
     let dur = o.duration != null ? o.duration : FREEZE_FRAMES;
     if (a.kind === "optimus") dur = Math.floor(dur * 0.7); // still long, slightly tankier
+    if (a.kind === "demon") dur = Math.floor(dur * 0.55); // tanky vs ice too
     if (a.kind === "dragon" || a.kind === "ufo") dur = Math.floor(dur * 0.85);
     a.freezeTimer = Math.max(a.freezeTimer || 0, dur);
     a.freezeMax = Math.max(a.freezeMax || 0, a.freezeTimer);
@@ -1493,8 +1514,8 @@
     for (let i = agents.length - 1; i >= 0; i--) {
       const a = agents[i];
       if (!a) continue;
-      // dragons shrug off fire cones (own breath + flamethrower)
-      if (a.kind === "dragon") continue;
+      // dragons & demons shrug off fire cones
+      if (a.kind === "dragon" || a.kind === "demon" || a.fireImmune) continue;
       if (Math.hypot(a.x - x, a.y - y) <= r + (a.hitR || 8)) {
         applyBurn(a, { hitDmg: dmg, duration: 170 });
         n++;
@@ -1645,8 +1666,8 @@
 
       // ── Status: burn DoT (slow progressive damage + panic) ──
       if (a.burnTimer > 0) {
-        // dragons never stay on fire
-        if (a.kind === "dragon") {
+        // dragons & demons never stay on fire
+        if (a.kind === "dragon" || a.kind === "demon" || a.fireImmune) {
           a.burnTimer = 0;
         } else {
           a.burnTimer--;
