@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.6.6";
+  const VERSION = "1.6.7";
   const Z = 2147483000;
 
   // ─── Background scenarios (10 scenic stages) ─────────────────────
@@ -32,7 +32,7 @@
     { id: "machinegun",name: "Machine Gun", icon: "🔫",  hotkey: "5", hint: "Hold to spray holes" },
     { id: "laser",     name: "Laser",       icon: "🔴",  hotkey: "6", hint: "Drag a burning beam" },
     { id: "flame",     name: "Flamethrower",icon: "🔥",  hotkey: "7", hint: "Low burn DoT — leaves them on fire" },
-    { id: "ice",       name: "Ice Thrower", icon: "❄️",  hotkey: "a", hint: "Freeze agents for a few seconds" },
+    { id: "ice",       name: "Ice Thrower", icon: "❄️",  hotkey: "a", hint: "Frost spray — freezes ~10s" },
     { id: "meteor",    name: "Meteor",      icon: "☄️",  hotkey: "8", hint: "Impact + burning fire" },
     { id: "blackhole", name: "Black Hole",  icon: "🕳️",  hotkey: "9", hint: "Spiral that swallows pixels" },
     { id: "nuke",      name: "Nuke",        icon: "☢️",  hotkey: "0", hint: "Big delayed blast" },
@@ -1333,16 +1333,23 @@
     }
   }
 
-  /** Freeze solid — no movement / attacks for a few seconds */
+  // ~10 seconds at 60fps
+  const FREEZE_FRAMES = 600;
+
+  /** Freeze solid — no movement / attacks for ~10 seconds */
   function applyFreeze(a, opts) {
     if (!a) return;
     const o = opts || {};
-    let dur = o.duration != null ? o.duration : 150; // ~2.5s
-    if (a.kind === "optimus") dur = Math.floor(dur * 0.45);
+    let dur = o.duration != null ? o.duration : FREEZE_FRAMES;
+    if (a.kind === "optimus") dur = Math.floor(dur * 0.7); // still long, slightly tankier
+    if (a.kind === "dragon" || a.kind === "ufo") dur = Math.floor(dur * 0.85);
     a.freezeTimer = Math.max(a.freezeTimer || 0, dur);
+    a.freezeMax = Math.max(a.freezeMax || 0, a.freezeTimer);
     // ice extinguishes burn
     a.burnTimer = 0;
-    a.hurtFlash = 6;
+    a.hurtFlash = 4;
+    // flash of ice on apply
+    a.freezeFlash = 18;
   }
 
   function burnAgentsInRadius(x, y, r, hitDmg) {
@@ -1365,7 +1372,7 @@
       const a = agents[i];
       if (!a) continue;
       if (Math.hypot(a.x - x, a.y - y) <= r + (a.hitR || 8)) {
-        applyFreeze(a, { duration: 155 });
+        applyFreeze(a, { duration: FREEZE_FRAMES });
         n++;
       }
     }
@@ -1458,15 +1465,17 @@
 
       if (a.hurtFlash) a.hurtFlash--;
 
-      // ── Status: freeze (skip AI completely) ──
+      // ── Status: freeze (skip AI completely) ~10s ──
       if (a.freezeTimer > 0) {
         a.freezeTimer--;
-        a.bob += 0.01;
+        if (a.freezeFlash > 0) a.freezeFlash--;
+        a.bob += 0.015;
         a.legPhase += 0.01;
-        // faint crystal shimmer — no movement
+        // solid ice — no movement / combat
         clampAgentBounds(a, w, h);
         continue;
       }
+      if (a.freezeFlash > 0) a.freezeFlash--;
 
       // ── Status: burn DoT (slow progressive damage + panic) ──
       if (a.burnTimer > 0) {
@@ -3726,37 +3735,91 @@
       }
       f.restore();
     }
-    // Freeze: ice shell + crystals while frozen
+    // Freeze: solid ice block + frost for ~10s
     if (a.freezeTimer > 0) {
-      const t = Math.min(1, a.freezeTimer / 35);
-      const r = (a.hitR || 10) + 6;
+      const maxF = a.freezeMax || FREEZE_FRAMES;
+      // stay fully iced until last ~1s, then crack/fade
+      const fade = a.freezeTimer > 60 ? 1 : a.freezeTimer / 60;
+      const flash = (a.freezeFlash || 0) / 18;
+      const r = (a.hitR || 10) + 8;
       f.save();
       f.translate(a.x, a.y);
-      // icy tint disc
-      f.fillStyle = "rgba(160,220,255," + 0.35 * t + ")";
+
+      // outer frost glow
+      const glow = f.createRadialGradient(0, 0, r * 0.2, 0, 0, r * 1.6);
+      glow.addColorStop(0, "rgba(200,240,255," + (0.45 + flash * 0.35) * fade + ")");
+      glow.addColorStop(0.55, "rgba(120,200,255," + 0.25 * fade + ")");
+      glow.addColorStop(1, "rgba(80,160,255,0)");
+      f.fillStyle = glow;
       f.beginPath();
-      f.arc(0, 0, r, 0, Math.PI * 2);
+      f.arc(0, 0, r * 1.6, 0, Math.PI * 2);
       f.fill();
-      f.strokeStyle = "rgba(220,245,255," + 0.85 * t + ")";
-      f.lineWidth = 2;
+
+      // ice cube shell (rounded block)
+      f.fillStyle = "rgba(180,230,255," + 0.38 * fade + ")";
+      f.strokeStyle = "rgba(240,252,255," + 0.9 * fade + ")";
+      f.lineWidth = 2.5;
+      f.beginPath();
+      f.roundRect
+        ? f.roundRect(-r * 0.85, -r * 0.95, r * 1.7, r * 1.9, 6)
+        : f.rect(-r * 0.85, -r * 0.95, r * 1.7, r * 1.9);
+      f.fill();
       f.stroke();
-      // crystal spikes
-      f.strokeStyle = "rgba(255,255,255," + 0.75 * t + ")";
+
+      // glass cracks
+      f.strokeStyle = "rgba(255,255,255," + 0.55 * fade + ")";
+      f.lineWidth = 1.2;
+      f.beginPath();
+      f.moveTo(-r * 0.3, -r * 0.7);
+      f.lineTo(r * 0.1, -r * 0.1);
+      f.lineTo(-r * 0.2, r * 0.5);
+      f.moveTo(r * 0.4, -r * 0.5);
+      f.lineTo(r * 0.15, 0.1);
+      f.lineTo(r * 0.5, r * 0.4);
+      f.stroke();
+
+      // crystal spikes around
+      f.strokeStyle = "rgba(200,240,255," + 0.85 * fade + ")";
+      f.fillStyle = "rgba(220,245,255," + 0.5 * fade + ")";
       f.lineWidth = 1.5;
-      for (let i = 0; i < 6; i++) {
-        const ang = (i / 6) * Math.PI * 2 + a.age * 0.01;
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2 + 0.2;
+        const len = r + 4 + (i % 3) * 3;
         f.beginPath();
-        f.moveTo(Math.cos(ang) * r * 0.5, Math.sin(ang) * r * 0.5);
-        f.lineTo(Math.cos(ang) * (r + 5), Math.sin(ang) * (r + 5));
+        f.moveTo(Math.cos(ang) * r * 0.7, Math.sin(ang) * r * 0.7);
+        f.lineTo(Math.cos(ang) * len, Math.sin(ang) * len);
+        f.lineTo(Math.cos(ang + 0.15) * r * 0.75, Math.sin(ang + 0.15) * r * 0.75);
+        f.closePath();
+        f.fill();
         f.stroke();
       }
-      // frost sparkles
-      f.fillStyle = "rgba(255,255,255," + 0.9 * t + ")";
-      for (let i = 0; i < 4; i++) {
-        const ang = a.age * 0.08 + i * 1.7;
+
+      // snowflakes drifting
+      f.fillStyle = "rgba(255,255,255," + 0.85 * fade + ")";
+      for (let i = 0; i < 6; i++) {
+        const ang = a.age * 0.04 + i * 1.1;
+        const rr = r * (0.35 + (i % 3) * 0.2);
+        const sx = Math.cos(ang) * rr;
+        const sy = Math.sin(ang * 1.3) * rr * 0.7 - 2;
+        f.fillRect(sx - 1, sy - 1, 2, 2);
+        f.fillRect(sx - 2.5, sy, 5, 1);
+        f.fillRect(sx, sy - 2.5, 1, 5);
+      }
+
+      // freeze timer bar (blue ice)
+      const pct = Math.max(0, a.freezeTimer / maxF);
+      f.fillStyle = "rgba(0,0,0,0.45)";
+      f.fillRect(-r, r + 4, r * 2, 3);
+      f.fillStyle = "rgba(120,210,255,0.95)";
+      f.fillRect(-r, r + 4, r * 2 * pct, 3);
+
+      // initial flash burst
+      if (flash > 0) {
+        f.strokeStyle = "rgba(255,255,255," + flash + ")";
+        f.lineWidth = 3;
         f.beginPath();
-        f.arc(Math.cos(ang) * r * 0.7, Math.sin(ang) * r * 0.7, 1.4, 0, Math.PI * 2);
-        f.fill();
+        f.arc(0, 0, r + 10 + (1 - flash) * 20, 0, Math.PI * 2);
+        f.stroke();
       }
       f.restore();
     }
@@ -5839,26 +5902,49 @@
     }
   }
 
-  // ─── Ice thrower (freeze stream) ──────────────────────────────────
+  // ─── Ice thrower (frost spray + 10s freeze) ───────────────────────
   function spawnIceJet(x, y, ang, strength) {
-    const n = 10 + Math.floor(strength * 8);
-    for (let i = 0; i < n; i++) {
-      const spread = (Math.random() - 0.5) * 0.55;
-      const speed = 5 + Math.random() * 7 * strength;
-      const life = 14 + Math.random() * 20;
+    // dense frost mist + crystal shards
+    const mistN = 14 + Math.floor(strength * 12);
+    for (let i = 0; i < mistN; i++) {
+      const spread = (Math.random() - 0.5) * 0.75;
+      const speed = 4 + Math.random() * 9 * strength;
+      const life = 18 + Math.random() * 28;
+      const kind = Math.random() < 0.35 ? "shard" : Math.random() < 0.5 ? "flake" : "mist";
       iceJets.push({
-        x: x + (Math.random() - 0.5) * 5,
-        y: y + (Math.random() - 0.5) * 5,
+        x: x + (Math.random() - 0.5) * 8,
+        y: y + (Math.random() - 0.5) * 8,
         vx: Math.cos(ang + spread) * speed,
         vy: Math.sin(ang + spread) * speed,
         life,
         maxLife: life,
-        r: 4 + Math.random() * 10,
+        r: kind === "mist" ? 6 + Math.random() * 14 : kind === "flake" ? 2 + Math.random() * 3 : 3 + Math.random() * 5,
         cold: Math.random(),
         spin: Math.random() * Math.PI * 2,
+        spinV: (Math.random() - 0.5) * 0.35,
+        kind: kind,
+        ang0: ang + spread,
       });
     }
-    if (iceJets.length > 220) iceJets.splice(0, iceJets.length - 220);
+    // hex frost sparks near muzzle
+    for (let i = 0; i < 6; i++) {
+      const spread = (Math.random() - 0.5) * 0.9;
+      iceJets.push({
+        x: x + Math.cos(ang) * 6,
+        y: y + Math.sin(ang) * 6,
+        vx: Math.cos(ang + spread) * (2 + Math.random() * 4),
+        vy: Math.sin(ang + spread) * (2 + Math.random() * 4) - 0.5,
+        life: 12 + Math.random() * 10,
+        maxLife: 18,
+        r: 1.5 + Math.random() * 2,
+        cold: 1,
+        spin: Math.random() * Math.PI * 2,
+        spinV: 0.2,
+        kind: "spark",
+        ang0: ang,
+      });
+    }
+    if (iceJets.length > 320) iceJets.splice(0, iceJets.length - 320);
   }
 
   function updateIceJets() {
@@ -5866,14 +5952,19 @@
       const p = iceJets[i];
       p.x += p.vx;
       p.y += p.vy;
-      p.vx *= 0.96;
-      p.vy *= 0.96;
-      p.vy += 0.04; // settle slightly
-      p.vx += (Math.random() - 0.5) * 0.15;
+      p.vx *= 0.965;
+      p.vy *= 0.965;
+      // frost drifts up slightly then settles
+      p.vy += p.kind === "flake" ? -0.02 : 0.03;
+      p.vx += (Math.random() - 0.5) * 0.2;
       p.life--;
-      p.spin += 0.12;
-      if (p.life % 3 === 0) {
-        paintSoft(p.x, p.y, p.r * 0.28, 0.12 + (p.life / p.maxLife) * 0.2);
+      p.spin = (p.spin || 0) + (p.spinV || 0.1);
+      // light screen char + freeze along spray path
+      if (p.life % 4 === 0) {
+        paintSoft(p.x, p.y, p.r * 0.22, 0.08 + (p.life / p.maxLife) * 0.12);
+      }
+      if (p.life % 5 === 0 && p.kind !== "spark") {
+        freezeAgentsInRadius(p.x, p.y, p.r * 0.9 + 6);
       }
       if (p.life <= 0) iceJets.splice(i, 1);
     }
@@ -5881,33 +5972,70 @@
 
   function drawIceJets(f) {
     for (const p of iceJets) {
-      const t = p.life / p.maxLife;
-      const ang = Math.atan2(p.vy, p.vx);
-      const r = p.r * (0.4 + t * 0.9);
+      const t = Math.max(0, p.life / p.maxLife);
       f.save();
       f.translate(p.x, p.y);
-      f.rotate(ang);
-      const g = f.createRadialGradient(0, 0, 0, 0, 0, r);
-      if (t > 0.5) {
-        g.addColorStop(0, "rgba(255,255,255," + 0.95 * t + ")");
-        g.addColorStop(0.3, "rgba(180,230,255," + 0.85 * t + ")");
-        g.addColorStop(0.65, "rgba(80,170,255," + 0.45 * t + ")");
-        g.addColorStop(1, "rgba(40,100,200,0)");
-      } else {
-        g.addColorStop(0, "rgba(200,230,255," + 0.55 * t + ")");
-        g.addColorStop(0.5, "rgba(120,180,255," + 0.3 * t + ")");
-        g.addColorStop(1, "rgba(60,100,180,0)");
-      }
-      f.fillStyle = g;
-      f.beginPath();
-      f.ellipse(0, 0, r * 1.3, r * 0.5, 0, 0, Math.PI * 2);
-      f.fill();
-      // ice shard sparkle
-      if (t > 0.4) {
-        f.fillStyle = "rgba(255,255,255," + 0.8 * t + ")";
+      f.rotate(p.spin || 0);
+
+      if (p.kind === "mist") {
+        const r = p.r * (0.5 + t * 0.9);
+        const g = f.createRadialGradient(0, 0, 0, 0, 0, r);
+        g.addColorStop(0, "rgba(255,255,255," + 0.75 * t + ")");
+        g.addColorStop(0.35, "rgba(190,235,255," + 0.55 * t + ")");
+        g.addColorStop(0.7, "rgba(120,200,255," + 0.25 * t + ")");
+        g.addColorStop(1, "rgba(80,160,220,0)");
+        f.fillStyle = g;
         f.beginPath();
-        f.arc(-r * 0.2, 0, r * 0.18, 0, Math.PI * 2);
+        f.arc(0, 0, r, 0, Math.PI * 2);
         f.fill();
+      } else if (p.kind === "flake") {
+        // snowflake +
+        f.strokeStyle = "rgba(255,255,255," + 0.9 * t + ")";
+        f.lineWidth = 1.2;
+        f.beginPath();
+        f.moveTo(-p.r, 0);
+        f.lineTo(p.r, 0);
+        f.moveTo(0, -p.r);
+        f.lineTo(0, p.r);
+        f.moveTo(-p.r * 0.7, -p.r * 0.7);
+        f.lineTo(p.r * 0.7, p.r * 0.7);
+        f.moveTo(-p.r * 0.7, p.r * 0.7);
+        f.lineTo(p.r * 0.7, -p.r * 0.7);
+        f.stroke();
+        f.fillStyle = "rgba(200,240,255," + 0.8 * t + ")";
+        f.beginPath();
+        f.arc(0, 0, 1.2, 0, Math.PI * 2);
+        f.fill();
+      } else if (p.kind === "shard") {
+        // crystal diamond
+        const r = p.r * (0.4 + t);
+        f.fillStyle = "rgba(210,245,255," + 0.85 * t + ")";
+        f.strokeStyle = "rgba(255,255,255," + 0.95 * t + ")";
+        f.lineWidth = 1;
+        f.beginPath();
+        f.moveTo(0, -r);
+        f.lineTo(r * 0.55, 0);
+        f.lineTo(0, r);
+        f.lineTo(-r * 0.55, 0);
+        f.closePath();
+        f.fill();
+        f.stroke();
+        f.fillStyle = "rgba(255,255,255," + 0.7 * t + ")";
+        f.beginPath();
+        f.moveTo(0, -r * 0.5);
+        f.lineTo(r * 0.2, 0);
+        f.lineTo(0, r * 0.15);
+        f.closePath();
+        f.fill();
+      } else {
+        // spark
+        f.fillStyle = "rgba(230,250,255," + 0.95 * t + ")";
+        f.shadowColor = "#8cf";
+        f.shadowBlur = 6;
+        f.beginPath();
+        f.arc(0, 0, p.r * t, 0, Math.PI * 2);
+        f.fill();
+        f.shadowBlur = 0;
       }
       f.restore();
     }
@@ -5915,24 +6043,26 @@
 
   function spawnIceCone(x, y, ang, strength) {
     spawnIceJet(x, y, ang, strength);
-    freezeAgentsInRadius(x, y, 30 + brush * 0.5);
-    for (let i = 1; i <= 5; i++) {
-      const d = i * (brush * 0.5);
+    // frost cloud burst at muzzle
+    spawnIceJet(x + Math.cos(ang) * 10, y + Math.sin(ang) * 10, ang, strength * 0.6);
+    freezeAgentsInRadius(x, y, 34 + brush * 0.55);
+    for (let i = 1; i <= 6; i++) {
+      const d = i * (brush * 0.55);
       freezeAgentsInRadius(
         x + Math.cos(ang) * d,
         y + Math.sin(ang) * d,
-        20
+        22 + i * 1.5
       );
     }
-    // frost paint along cone
-    for (let i = 0; i < 4; i++) {
+    // icy destruction trail (black char)
+    for (let i = 0; i < 5; i++) {
       const spread = (Math.random() - 0.5) * 0.7;
-      const d = 12 + Math.random() * brush * 1.6;
+      const d = 12 + Math.random() * brush * 1.8;
       paintSoft(
         x + Math.cos(ang + spread) * d,
         y + Math.sin(ang + spread) * d,
-        6 + Math.random() * 8,
-        0.25
+        5 + Math.random() * 9,
+        0.22
       );
     }
   }
@@ -5940,25 +6070,26 @@
   function iceBurst(x, y, fromX, fromY) {
     let ang = Math.atan2(y - fromY, x - fromX);
     if (!isFinite(ang) || (x === fromX && y === fromY)) ang = -Math.PI / 2;
-    for (let i = 0; i < 4; i++) {
-      const spread = (Math.random() - 0.5) * 0.85;
-      const d = 10 + Math.random() * brush * 1.6;
+    // continuous frost paint
+    for (let i = 0; i < 5; i++) {
+      const spread = (Math.random() - 0.5) * 0.9;
+      const d = 8 + Math.random() * brush * 1.7;
       paintSoft(
         x + Math.cos(ang + spread) * d,
         y + Math.sin(ang + spread) * d,
-        4 + Math.random() * 7,
-        0.28
+        4 + Math.random() * 8,
+        0.22
       );
     }
     const now = performance.now();
-    if (now - lastIceSpawn > 55) {
+    if (now - lastIceSpawn > 40) {
       lastIceSpawn = now;
-      spawnIceCone(x, y, ang, 1);
+      spawnIceCone(x, y, ang, 1.15);
       startIceHum();
       soundIceCrackle();
     } else {
-      freezeAgentsInRadius(x, y, 26 + brush * 0.4);
-      spawnIceJet(x, y, ang, 0.55);
+      freezeAgentsInRadius(x, y, 30 + brush * 0.45);
+      spawnIceJet(x, y, ang, 0.7);
     }
   }
 
