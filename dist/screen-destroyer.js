@@ -124,6 +124,7 @@
   let flameNodes = null;
   let iceNodes = null;
   let audioUnlocked = false;
+  let clockTimer = null; // top-right digital clock
 
   // ─── Public API ───────────────────────────────────────────────────
   const API = {
@@ -260,6 +261,7 @@
     root.appendChild(canvas);
     root.appendChild(fxCanvas);
     root.appendChild(ui);
+    root.appendChild(buildClock());
     document.body.appendChild(root);
 
     resize();
@@ -278,6 +280,7 @@
     refreshToolbar();
     refreshBgPicker();
     updateProgressUI();
+    startClock();
     loop(performance.now());
     beep(220, 0.05, "square", 0.03);
     beep(330, 0.08, "square", 0.04);
@@ -287,6 +290,7 @@
     if (!running) return;
     running = false;
     cancelAnimationFrame(animId);
+    stopClock();
     window.removeEventListener("resize", onResize);
     window.removeEventListener("keydown", onKey, true);
     if (root && root.parentNode) root.parentNode.removeChild(root);
@@ -6965,6 +6969,46 @@
   }
 
   // ─── UI ───────────────────────────────────────────────────────────
+  function pad2(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+
+  function formatDigitalClock(d) {
+    // 24h digital: HH:MM:SS — always readable while destroying
+    return pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + ":" + pad2(d.getSeconds());
+  }
+
+  function buildClock() {
+    const el = document.createElement("div");
+    el.className = "sd-clock";
+    el.id = "sd-clock";
+    el.setAttribute("aria-live", "off");
+    el.setAttribute("aria-label", "Current time");
+    el.title = "Local time";
+    el.textContent = formatDigitalClock(new Date());
+    // don't steal clicks from the canvas
+    el.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+    return el;
+  }
+
+  function updateClock() {
+    const el = root && root.querySelector("#sd-clock");
+    if (el) el.textContent = formatDigitalClock(new Date());
+  }
+
+  function startClock() {
+    stopClock();
+    updateClock();
+    clockTimer = setInterval(updateClock, 1000);
+  }
+
+  function stopClock() {
+    if (clockTimer) {
+      clearInterval(clockTimer);
+      clockTimer = null;
+    }
+  }
+
   function buildUI() {
     const panel = document.createElement("div");
     panel.className = "sd-ui";
@@ -8008,6 +8052,27 @@
         pointer-events: none; color: #e8eef8;
         background: linear-gradient(transparent, rgba(0,0,0,0.75) 30%);
         padding: 12px 12px 10px; z-index: 3;
+      }
+      #screen-destroyer-root .sd-clock {
+        position: absolute; top: 14px; right: 16px; z-index: 6;
+        pointer-events: none; user-select: none;
+        font-family: "Segoe UI Mono", "Cascadia Mono", "SF Mono", ui-monospace, Consolas, monospace;
+        font-size: clamp(22px, 3.2vw, 34px);
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: 0.12em;
+        color: #ffffff;
+        text-shadow:
+          0 0 1px rgba(0,0,0,0.9),
+          0 1px 3px rgba(0,0,0,0.85),
+          0 0 14px rgba(255,255,255,0.35);
+        background: rgba(0,0,0,0.42);
+        border: 1px solid rgba(255,255,255,0.22);
+        border-radius: 10px;
+        padding: 8px 14px 7px;
+        line-height: 1;
+        backdrop-filter: blur(6px);
+        -webkit-backdrop-filter: blur(6px);
       }
       #screen-destroyer-root .sd-btn.active {
         border-color: var(--sd-accent); background: rgba(40,80,140,0.85);
