@@ -1,6 +1,6 @@
 {
   "name": "screen-destroyer",
-  "version": "1.5.0",
+  "version": "1.5.2",
   "private": true,
   "description": "Embeddable pixel-eater / screen destroyer entertainment widget",
   "scripts": {

@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.5.1";
+  const VERSION = "1.5.2";
   const Z = 2147483000;
 
   // ─── Tools (full arsenal) ─────────────────────────────────────────
@@ -17,7 +17,8 @@
     { id: "stamp",     name: "Stamp",       icon: "⭐",  hotkey: "4", hint: "Stamp space shapes" },
     { id: "machinegun",name: "Machine Gun", icon: "🔫",  hotkey: "5", hint: "Hold to spray holes" },
     { id: "laser",     name: "Laser",       icon: "🔴",  hotkey: "6", hint: "Drag a burning beam" },
-    { id: "flame",     name: "Flamethrower",icon: "🔥",  hotkey: "7", hint: "Hold for animated fire" },
+    { id: "flame",     name: "Flamethrower",icon: "🔥",  hotkey: "7", hint: "Low burn DoT — leaves them on fire" },
+    { id: "ice",       name: "Ice Thrower", icon: "❄️",  hotkey: "a", hint: "Freeze agents for a few seconds" },
     { id: "meteor",    name: "Meteor",      icon: "☄️",  hotkey: "8", hint: "Impact + burning fire" },
     { id: "blackhole", name: "Black Hole",  icon: "🕳️",  hotkey: "9", hint: "Spiral that swallows pixels" },
     { id: "nuke",      name: "Nuke",        icon: "☢️",  hotkey: "0", hint: "Big delayed blast" },
@@ -81,16 +82,19 @@
   let audioCtx = null;
   let victoryShown = false;
   let lastFlameSpawn = 0;
+  let lastIceSpawn = 0;
   let lastGunShot = 0;
   let chainsawNodes = null;
   let glassPanes = []; // persistent window damage overlays
   let flameJets = []; // directional flamethrower stream particles
+  let iceJets = []; // ice thrower stream particles
   let projectiles = []; // alien lasers + T-800 rounds
   let sfxCache = {}; // HTMLAudio prototypes
   let sfxBuffers = {}; // decoded AudioBuffers (Web Audio)
   let sfxLastPlay = {};
   let sfxLoading = {};
   let flameNodes = null;
+  let iceNodes = null;
   let audioUnlocked = false;
 
   // ─── Public API ───────────────────────────────────────────────────
@@ -125,6 +129,7 @@
       if (TOOLS.some((t) => t.id === id)) {
         if (tool === "chainsaw" && id !== "chainsaw") stopChainsawHum();
         if (tool === "flame" && id !== "flame") stopFlameHum();
+        if (tool === "ice" && id !== "ice") stopIceHum();
         tool = id;
         refreshToolbar();
       }
@@ -164,10 +169,13 @@
     deaths = [];
     glassPanes = [];
     flameJets = [];
+    iceJets = [];
     projectiles = [];
     tool = options.startTool || "ants";
     pointerDown = false;
     stopChainsawHum();
+    stopFlameHum();
+    stopIceHum();
     preloadSfx();
 
     injectStyles();
@@ -228,9 +236,11 @@
     deaths = [];
     glassPanes = [];
     flameJets = [];
+    iceJets = [];
     projectiles = [];
     stopChainsawHum();
     stopFlameHum();
+    stopIceHum();
     coverage = null;
     if (typeof options.onExit === "function") {
       try {
@@ -572,21 +582,77 @@
   function damageAgent(a, dmg, cause) {
     if (!a) return false;
     let d = dmg;
-    // T-800 armor vs lasers / projectiles
-    if (a.kind === "optimus" && a.armor && (cause === "laser" || cause === "slash")) {
-      d = Math.max(0.5, d * a.armor);
+    // T-800 armor vs lasers / projectiles / soft elemental
+    if (a.kind === "optimus" && a.armor && (cause === "laser" || cause === "slash" || cause === "burn")) {
+      d = Math.max(0.08, d * a.armor);
     }
     a.hp = (a.hp != null ? a.hp : 1) - d;
-    a.hurtFlash = 8;
-    // knockback
-    const kb = a.kind === "optimus" ? 4 : 10;
-    a.x += (Math.random() - 0.5) * kb;
-    a.y += (Math.random() - 0.5) * kb;
+    a.hurtFlash = cause === "burn" ? 4 : 8;
+    // knockback (light for burn DoT)
+    if (cause !== "burn") {
+      const kb = a.kind === "optimus" ? 4 : 10;
+      a.x += (Math.random() - 0.5) * kb;
+      a.y += (Math.random() - 0.5) * kb;
+    }
     if (a.hp <= 0) {
       removeAgentRef(a, cause || "blast");
       return true;
     }
     return false;
+  }
+
+  /** Light progressive fire — small hit + burn status for a few seconds */
+  function applyBurn(a, opts) {
+    if (!a) return;
+    const o = opts || {};
+    let dur = o.duration != null ? o.duration : 160; // ~2.6s @60fps
+    if (a.kind === "optimus") dur = Math.floor(dur * 0.65);
+    a.burnTimer = Math.max(a.burnTimer || 0, dur);
+    a.burnTick = a.burnTick || 0;
+    // fire melts ice
+    a.freezeTimer = 0;
+    if (o.hitDmg && o.hitDmg > 0) {
+      damageAgent(a, o.hitDmg, "burn");
+    }
+  }
+
+  /** Freeze solid — no movement / attacks for a few seconds */
+  function applyFreeze(a, opts) {
+    if (!a) return;
+    const o = opts || {};
+    let dur = o.duration != null ? o.duration : 150; // ~2.5s
+    if (a.kind === "optimus") dur = Math.floor(dur * 0.45);
+    a.freezeTimer = Math.max(a.freezeTimer || 0, dur);
+    // ice extinguishes burn
+    a.burnTimer = 0;
+    a.hurtFlash = 6;
+  }
+
+  function burnAgentsInRadius(x, y, r, hitDmg) {
+    let n = 0;
+    const dmg = hitDmg != null ? hitDmg : 0.18;
+    for (let i = agents.length - 1; i >= 0; i--) {
+      const a = agents[i];
+      if (!a) continue;
+      if (Math.hypot(a.x - x, a.y - y) <= r + (a.hitR || 8)) {
+        applyBurn(a, { hitDmg: dmg, duration: 170 });
+        n++;
+      }
+    }
+    return n;
+  }
+
+  function freezeAgentsInRadius(x, y, r) {
+    let n = 0;
+    for (let i = agents.length - 1; i >= 0; i--) {
+      const a = agents[i];
+      if (!a) continue;
+      if (Math.hypot(a.x - x, a.y - y) <= r + (a.hitR || 8)) {
+        applyFreeze(a, { duration: 155 });
+        n++;
+      }
+    }
+    return n;
   }
 
   function lerpAngle(a, b, t) {
@@ -674,6 +740,31 @@
       a.legPhase += a.state === "walk" || a.state === "hunt" ? 0.18 : 0.04;
 
       if (a.hurtFlash) a.hurtFlash--;
+
+      // ── Status: freeze (skip AI completely) ──
+      if (a.freezeTimer > 0) {
+        a.freezeTimer--;
+        a.bob += 0.01;
+        a.legPhase += 0.01;
+        // faint crystal shimmer — no movement
+        clampAgentBounds(a, w, h);
+        continue;
+      }
+
+      // ── Status: burn DoT (slow progressive damage + panic) ──
+      if (a.burnTimer > 0) {
+        a.burnTimer--;
+        a.burnTick = (a.burnTick || 0) + 1;
+        // tick every ~0.25s — little damage, lasts a few seconds
+        if (a.burnTick % 16 === 0) {
+          const tick = a.kind === "optimus" ? 0.12 : a.kind === "warrior" ? 0.22 : 0.2;
+          if (damageAgent(a, tick, "burn")) continue;
+        }
+        // frantic jitter while on fire
+        a.x += (Math.random() - 0.5) * 1.2;
+        a.y += (Math.random() - 0.5) * 1.2;
+        a.angle += (Math.random() - 0.5) * 0.08;
+      }
 
       // ── T-800 Terminator: enemy of ALL (ants, aliens, worms, warriors) ──
       if (a.kind === "optimus") {
@@ -1768,12 +1859,75 @@
     }
   }
 
+  function drawAgentStatus(f, a) {
+    // Burn: orange glow + embers while on fire
+    if (a.burnTimer > 0) {
+      const t = Math.min(1, a.burnTimer / 40);
+      const pulse = 0.55 + 0.45 * Math.sin(a.age * 0.35);
+      f.save();
+      f.globalCompositeOperation = "lighter";
+      const g = f.createRadialGradient(a.x, a.y, 2, a.x, a.y, 16 + (a.hitR || 8));
+      g.addColorStop(0, "rgba(255,220,80," + 0.55 * t * pulse + ")");
+      g.addColorStop(0.45, "rgba(255,90,20," + 0.4 * t + ")");
+      g.addColorStop(1, "rgba(255,40,0,0)");
+      f.fillStyle = g;
+      f.beginPath();
+      f.arc(a.x, a.y, 16 + (a.hitR || 8), 0, Math.PI * 2);
+      f.fill();
+      // rising embers
+      for (let i = 0; i < 3; i++) {
+        const ox = Math.sin(a.age * 0.2 + i * 2.1) * 8;
+        const oy = -((a.age * 1.5 + i * 9) % 22);
+        f.fillStyle = "rgba(255," + (140 + i * 30) + ",40," + 0.7 * t + ")";
+        f.beginPath();
+        f.arc(a.x + ox, a.y + oy - 4, 1.5 + Math.random(), 0, Math.PI * 2);
+        f.fill();
+      }
+      f.restore();
+    }
+    // Freeze: ice shell + crystals while frozen
+    if (a.freezeTimer > 0) {
+      const t = Math.min(1, a.freezeTimer / 35);
+      const r = (a.hitR || 10) + 6;
+      f.save();
+      f.translate(a.x, a.y);
+      // icy tint disc
+      f.fillStyle = "rgba(160,220,255," + 0.35 * t + ")";
+      f.beginPath();
+      f.arc(0, 0, r, 0, Math.PI * 2);
+      f.fill();
+      f.strokeStyle = "rgba(220,245,255," + 0.85 * t + ")";
+      f.lineWidth = 2;
+      f.stroke();
+      // crystal spikes
+      f.strokeStyle = "rgba(255,255,255," + 0.75 * t + ")";
+      f.lineWidth = 1.5;
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2 + a.age * 0.01;
+        f.beginPath();
+        f.moveTo(Math.cos(ang) * r * 0.5, Math.sin(ang) * r * 0.5);
+        f.lineTo(Math.cos(ang) * (r + 5), Math.sin(ang) * (r + 5));
+        f.stroke();
+      }
+      // frost sparkles
+      f.fillStyle = "rgba(255,255,255," + 0.9 * t + ")";
+      for (let i = 0; i < 4; i++) {
+        const ang = a.age * 0.08 + i * 1.7;
+        f.beginPath();
+        f.arc(Math.cos(ang) * r * 0.7, Math.sin(ang) * r * 0.7, 1.4, 0, Math.PI * 2);
+        f.fill();
+      }
+      f.restore();
+    }
+  }
+
   function drawAgentsFx() {
     const w = window.innerWidth;
     const h = window.innerHeight;
     fxCtx.clearRect(0, 0, w, h);
 
     drawFlameJets(fxCtx);
+    drawIceJets(fxCtx);
     drawFires(fxCtx);
     drawGlassPanes(fxCtx);
     drawProjectiles(fxCtx);
@@ -1784,6 +1938,7 @@
       else if (a.kind === "optimus") drawDetailedOptimus(fxCtx, a);
       else if (a.kind === "warrior") drawDetailedWarrior(fxCtx, a);
       else drawDetailedAnt(fxCtx, a);
+      drawAgentStatus(fxCtx, a);
     }
 
     drawDeaths(fxCtx);
@@ -1813,6 +1968,7 @@
       particles,
       spread: o.spread !== false,
       baseAng: o.ang,
+      soft: !!o.soft, // progressive burn instead of instant kill
     });
   }
 
@@ -1924,7 +2080,7 @@
   function spawnFireCone(x, y, ang, strength) {
     // directional jet stream (main visual)
     spawnFlameJet(x, y, ang, strength);
-    // ground fires along cone
+    // ground fires along cone — soft = progressive burn, not instant kill
     const n = 2 + Math.floor(strength * 2);
     for (let i = 0; i < n; i++) {
       const spread = (Math.random() - 0.5) * 0.75;
@@ -1937,16 +2093,18 @@
         radius: 18,
         spread: Math.random() < 0.3,
         ang: ang,
+        soft: true,
       });
     }
-    killAgentsInRadius(x, y, 28 + brush * 0.5, "fire");
+    // progressive burn along cone (little damage + leave them burning)
+    burnAgentsInRadius(x, y, 28 + brush * 0.5, 0.16);
     for (let i = 1; i <= 5; i++) {
       const d = i * (brush * 0.5);
-      killAgentsInRadius(
+      burnAgentsInRadius(
         x + Math.cos(ang) * d,
         y + Math.sin(ang) * d,
         18,
-        "fire"
+        0.12
       );
     }
   }
@@ -1976,7 +2134,13 @@
       }
 
       if (fire.age % 3 === 0) {
-        killAgentsInRadius(fire.x, fire.y, fire.radius * 0.85 * fade + 8, "fire");
+        const rr = fire.radius * 0.85 * fade + 8;
+        if (fire.soft) {
+          // lingering ground fire refreshes burn DoT lightly
+          burnAgentsInRadius(fire.x, fire.y, rr, 0.08);
+        } else {
+          killAgentsInRadius(fire.x, fire.y, rr, "fire");
+        }
       }
 
       for (let p = fire.particles.length - 1; p >= 0; p--) {
@@ -2901,6 +3065,7 @@
     lastY = p.y;
     if (tool === "chainsaw") startChainsawHum();
     if (tool === "flame") startFlameHum();
+    if (tool === "ice") startIceHum();
     applyToolClick(p.x, p.y, true);
   }
 
@@ -2915,6 +3080,7 @@
     pointerDown = false;
     stopChainsawHum();
     stopFlameHum();
+    stopIceHum();
     try {
       canvas.releasePointerCapture(e.pointerId);
     } catch (_) {}
@@ -2950,6 +3116,10 @@
       case "flame":
         startFlameHum();
         flameBurst(x, y, lastX, lastY);
+        break;
+      case "ice":
+        startIceHum();
+        iceBurst(x, y, lastX, lastY);
         break;
       case "meteor":
         placeMeteor(x, y);
@@ -3022,6 +3192,10 @@
         startFlameHum();
         flameBurst(x1, y1, x0, y0);
         break;
+      case "ice":
+        startIceHum();
+        iceBurst(x1, y1, x0, y0);
+        break;
       case "chainsaw":
         paintLine(x0, y0, x1, y1, brush * 0.9, "#000");
         killAgentsAlongLine(x0, y0, x1, y1, brush * 0.55, "cut");
@@ -3073,18 +3247,141 @@
     if (now - lastFlameSpawn > 55) {
       lastFlameSpawn = now;
       spawnFireCone(x, y, ang, 1);
-      // ensure hum is running + crackle pops
       startFlameHum();
       soundFlameCrackle();
     } else {
-      // still kill + short-lived sparks between spawns
-      killAgentsInRadius(x, y, 24 + brush * 0.4, "fire");
+      // progressive burn between full spawns (not instant kill)
+      burnAgentsInRadius(x, y, 24 + brush * 0.4, 0.1);
       spawnFire(x + Math.cos(ang) * 20, y + Math.sin(ang) * 20, {
         intensity: 0.55,
         life: 28 + Math.random() * 20,
         radius: 14,
         spread: false,
+        soft: true,
       });
+    }
+  }
+
+  // ─── Ice thrower (freeze stream) ──────────────────────────────────
+  function spawnIceJet(x, y, ang, strength) {
+    const n = 10 + Math.floor(strength * 8);
+    for (let i = 0; i < n; i++) {
+      const spread = (Math.random() - 0.5) * 0.55;
+      const speed = 5 + Math.random() * 7 * strength;
+      const life = 14 + Math.random() * 20;
+      iceJets.push({
+        x: x + (Math.random() - 0.5) * 5,
+        y: y + (Math.random() - 0.5) * 5,
+        vx: Math.cos(ang + spread) * speed,
+        vy: Math.sin(ang + spread) * speed,
+        life,
+        maxLife: life,
+        r: 4 + Math.random() * 10,
+        cold: Math.random(),
+        spin: Math.random() * Math.PI * 2,
+      });
+    }
+    if (iceJets.length > 220) iceJets.splice(0, iceJets.length - 220);
+  }
+
+  function updateIceJets() {
+    for (let i = iceJets.length - 1; i >= 0; i--) {
+      const p = iceJets[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vx *= 0.96;
+      p.vy *= 0.96;
+      p.vy += 0.04; // settle slightly
+      p.vx += (Math.random() - 0.5) * 0.15;
+      p.life--;
+      p.spin += 0.12;
+      if (p.life % 3 === 0) {
+        paintSoft(p.x, p.y, p.r * 0.28, 0.12 + (p.life / p.maxLife) * 0.2);
+      }
+      if (p.life <= 0) iceJets.splice(i, 1);
+    }
+  }
+
+  function drawIceJets(f) {
+    for (const p of iceJets) {
+      const t = p.life / p.maxLife;
+      const ang = Math.atan2(p.vy, p.vx);
+      const r = p.r * (0.4 + t * 0.9);
+      f.save();
+      f.translate(p.x, p.y);
+      f.rotate(ang);
+      const g = f.createRadialGradient(0, 0, 0, 0, 0, r);
+      if (t > 0.5) {
+        g.addColorStop(0, "rgba(255,255,255," + 0.95 * t + ")");
+        g.addColorStop(0.3, "rgba(180,230,255," + 0.85 * t + ")");
+        g.addColorStop(0.65, "rgba(80,170,255," + 0.45 * t + ")");
+        g.addColorStop(1, "rgba(40,100,200,0)");
+      } else {
+        g.addColorStop(0, "rgba(200,230,255," + 0.55 * t + ")");
+        g.addColorStop(0.5, "rgba(120,180,255," + 0.3 * t + ")");
+        g.addColorStop(1, "rgba(60,100,180,0)");
+      }
+      f.fillStyle = g;
+      f.beginPath();
+      f.ellipse(0, 0, r * 1.3, r * 0.5, 0, 0, Math.PI * 2);
+      f.fill();
+      // ice shard sparkle
+      if (t > 0.4) {
+        f.fillStyle = "rgba(255,255,255," + 0.8 * t + ")";
+        f.beginPath();
+        f.arc(-r * 0.2, 0, r * 0.18, 0, Math.PI * 2);
+        f.fill();
+      }
+      f.restore();
+    }
+  }
+
+  function spawnIceCone(x, y, ang, strength) {
+    spawnIceJet(x, y, ang, strength);
+    freezeAgentsInRadius(x, y, 30 + brush * 0.5);
+    for (let i = 1; i <= 5; i++) {
+      const d = i * (brush * 0.5);
+      freezeAgentsInRadius(
+        x + Math.cos(ang) * d,
+        y + Math.sin(ang) * d,
+        20
+      );
+    }
+    // frost paint along cone
+    for (let i = 0; i < 4; i++) {
+      const spread = (Math.random() - 0.5) * 0.7;
+      const d = 12 + Math.random() * brush * 1.6;
+      paintSoft(
+        x + Math.cos(ang + spread) * d,
+        y + Math.sin(ang + spread) * d,
+        6 + Math.random() * 8,
+        0.25
+      );
+    }
+  }
+
+  function iceBurst(x, y, fromX, fromY) {
+    let ang = Math.atan2(y - fromY, x - fromX);
+    if (!isFinite(ang) || (x === fromX && y === fromY)) ang = -Math.PI / 2;
+    for (let i = 0; i < 4; i++) {
+      const spread = (Math.random() - 0.5) * 0.85;
+      const d = 10 + Math.random() * brush * 1.6;
+      paintSoft(
+        x + Math.cos(ang + spread) * d,
+        y + Math.sin(ang + spread) * d,
+        4 + Math.random() * 7,
+        0.28
+      );
+    }
+    const now = performance.now();
+    if (now - lastIceSpawn > 55) {
+      lastIceSpawn = now;
+      spawnIceCone(x, y, ang, 1);
+      startIceHum();
+      soundIceCrackle();
+    } else {
+      freezeAgentsInRadius(x, y, 26 + brush * 0.4);
+      spawnIceJet(x, y, ang, 0.55);
     }
   }
 
@@ -3100,6 +3397,8 @@
       if (t.hotkey === k) {
         e.preventDefault();
         if (tool === "chainsaw" && t.id !== "chainsaw") stopChainsawHum();
+        if (tool === "flame" && t.id !== "flame") stopFlameHum();
+        if (tool === "ice" && t.id !== "ice") stopIceHum();
         tool = t.id;
         refreshToolbar();
         return;
@@ -3127,6 +3426,7 @@
     updateAgents();
     updateProjectiles();
     updateFlameJets();
+    updateIceJets();
     updateFires();
     updateDeaths();
     updateEffects();
@@ -3242,9 +3542,11 @@
     deaths = [];
     glassPanes = [];
     flameJets = [];
+    iceJets = [];
     projectiles = [];
     stopChainsawHum();
     stopFlameHum();
+    stopIceHum();
     if (coverage) {
       coverage.fill(0);
       coveredCount = 0;
@@ -3672,6 +3974,102 @@
       n.start(t);
       n.stop(t + 0.055);
       beep(180 + Math.random() * 80, 0.03, "sawtooth", 0.04);
+    } catch (_) {}
+  }
+
+  function startIceHum() {
+    if (!options.sound) return;
+    if (iceNodes) return;
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      const noise = ac.createBufferSource();
+      noise.buffer = makeNoiseBuffer(ac, 1.2);
+      noise.loop = true;
+      const bp = ac.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 2400;
+      bp.Q.value = 0.8;
+      const hp = ac.createBiquadFilter();
+      hp.type = "highpass";
+      hp.frequency.value = 1200;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.0001, ac.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.14, ac.currentTime + 0.06);
+      // icy shimmer tones
+      const o = ac.createOscillator();
+      o.type = "sine";
+      o.frequency.value = 880;
+      const og = ac.createGain();
+      og.gain.setValueAtTime(0.0001, ac.currentTime);
+      og.gain.exponentialRampToValueAtTime(0.035, ac.currentTime + 0.06);
+      const o2 = ac.createOscillator();
+      o2.type = "triangle";
+      o2.frequency.value = 1320;
+      const o2g = ac.createGain();
+      o2g.gain.value = 0.02;
+      noise.connect(bp);
+      bp.connect(hp);
+      hp.connect(g);
+      g.connect(ac.destination);
+      o.connect(og);
+      og.connect(ac.destination);
+      o2.connect(o2g);
+      o2g.connect(ac.destination);
+      noise.start();
+      o.start();
+      o2.start();
+      iceNodes = { noise: noise, o: o, o2: o2, g: g, og: og, o2g: o2g };
+    } catch (_) {
+      iceNodes = null;
+    }
+  }
+
+  function stopIceHum() {
+    if (!iceNodes) return;
+    try {
+      const ac = audioCtx;
+      const n = iceNodes;
+      const t = ac ? ac.currentTime : 0;
+      if (ac && n.g) {
+        n.g.gain.cancelScheduledValues(t);
+        n.g.gain.setValueAtTime(Math.max(0.0001, n.g.gain.value || 0.01), t);
+        n.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      }
+      if (ac && n.og) {
+        n.og.gain.cancelScheduledValues(t);
+        n.og.gain.setValueAtTime(Math.max(0.0001, n.og.gain.value || 0.01), t);
+        n.og.gain.exponentialRampToValueAtTime(0.0001, t + 0.12);
+      }
+      const stopAt = t + 0.15;
+      if (n.noise) n.noise.stop(stopAt);
+      if (n.o) n.o.stop(stopAt);
+      if (n.o2) n.o2.stop(stopAt);
+    } catch (_) {}
+    iceNodes = null;
+  }
+
+  function soundIceCrackle() {
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      const t = ac.currentTime;
+      const n = ac.createBufferSource();
+      n.buffer = makeNoiseBuffer(ac, 0.06);
+      const bp = ac.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.value = 2800 + Math.random() * 2200;
+      bp.Q.value = 2;
+      const g = ac.createGain();
+      g.gain.setValueAtTime(0.16 + Math.random() * 0.08, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+      n.connect(bp);
+      bp.connect(g);
+      g.connect(ac.destination);
+      n.start(t);
+      n.stop(t + 0.065);
+      beep(1600 + Math.random() * 800, 0.04, "sine", 0.05);
+      beep(2400 + Math.random() * 400, 0.025, "triangle", 0.03);
     } catch (_) {}
   }
 
