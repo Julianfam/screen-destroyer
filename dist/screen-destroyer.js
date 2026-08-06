@@ -3828,53 +3828,262 @@
     }
   }
 
+  /**
+   * M1151-style HMMWV (inspired by US Army equipment diagram / Commons M1151).
+   * Side-profile armored cab, turret MG, tan desert paint. Original redraw.
+   * Ref: https://commons.wikimedia.org/wiki/File:M1151.png (CC BY-SA 4.0)
+   */
   function drawDetailedHumvee(f, a) {
-    const s = (a.scale || 1) * 1.1;
+    const s = (a.scale || 1) * 1.25;
+    const wp = a.wheelPhase || 0;
     f.save();
     f.translate(a.x, a.y);
     f.rotate(a.angle);
     f.scale(s, s);
+
     // shadow
     f.fillStyle = "rgba(0,0,0,0.35)";
     f.beginPath();
-    f.ellipse(0, 10, 22, 6, 0, 0, Math.PI * 2);
+    f.ellipse(0, 12, 26, 5, 0, 0, Math.PI * 2);
     f.fill();
-    // chassis
-    f.fillStyle = "#3d5a2e";
-    f.fillRect(-20, -8, 40, 16);
-    f.fillStyle = "#2a3f1f";
-    f.fillRect(-18, -14, 28, 10);
-    // windshield
-    f.fillStyle = "rgba(120,180,220,0.55)";
-    f.fillRect(-4, -13, 12, 7);
-    // gun turret
-    f.fillStyle = "#2a2a2a";
-    f.fillRect(2, -18, 14, 5);
-    f.fillRect(14, -19, 8, 3);
-    // US star
-    f.fillStyle = "#fff";
-    f.beginPath();
-    f.moveTo(-10, -2);
-    for (let i = 0; i < 5; i++) {
-      const ang = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
-      f.lineTo(-10 + Math.cos(ang) * 4, -2 + Math.sin(ang) * 4);
-      const ang2 = ang + Math.PI / 5;
-      f.lineTo(-10 + Math.cos(ang2) * 1.6, -2 + Math.sin(ang2) * 1.6);
+
+    // palette — desert tan like M1151 diagram
+    const TAN = "#c4a66a";
+    const TAN_D = "#9a7e48";
+    const TAN_L = "#d8bc80";
+    const LINE = "#2a2418";
+    const GLASS = "rgba(200,220,230,0.75)";
+
+    // ── Wheels (behind body, large HMMWV style) ──
+    function drawWheel(cx, cy, rot) {
+      f.save();
+      f.translate(cx, cy);
+      f.rotate(rot);
+      // tire
+      f.fillStyle = "#1a1a1a";
+      f.beginPath();
+      f.arc(0, 0, 7.5, 0, Math.PI * 2);
+      f.fill();
+      f.strokeStyle = "#333";
+      f.lineWidth = 1;
+      f.stroke();
+      // rim
+      f.fillStyle = "#6a6a60";
+      f.beginPath();
+      f.arc(0, 0, 4.5, 0, Math.PI * 2);
+      f.fill();
+      f.fillStyle = "#3a3a35";
+      f.beginPath();
+      f.arc(0, 0, 1.8, 0, Math.PI * 2);
+      f.fill();
+      // spokes
+      f.strokeStyle = "#8a8a80";
+      f.lineWidth = 1.2;
+      for (let i = 0; i < 6; i++) {
+        const ang = (i / 6) * Math.PI * 2;
+        f.beginPath();
+        f.moveTo(Math.cos(ang) * 1.8, Math.sin(ang) * 1.8);
+        f.lineTo(Math.cos(ang) * 4.2, Math.sin(ang) * 4.2);
+        f.stroke();
+      }
+      // hub
+      f.fillStyle = "#aaa";
+      f.beginPath();
+      f.arc(0, 0, 1.2, 0, Math.PI * 2);
+      f.fill();
+      f.restore();
     }
+    drawWheel(-14, 8, wp);
+    drawWheel(13, 8, wp + 0.4);
+
+    // ── Lower chassis / rocker ──
+    f.fillStyle = TAN_D;
+    f.fillRect(-24, 2, 48, 6);
+    f.strokeStyle = LINE;
+    f.lineWidth = 1;
+    f.strokeRect(-24, 2, 48, 6);
+
+    // ── Main armored body (boxy cab) ──
+    f.fillStyle = TAN;
+    f.beginPath();
+    // rear
+    f.moveTo(-24, 3);
+    f.lineTo(-24, -10);
+    f.lineTo(-20, -14);
+    // roof
+    f.lineTo(10, -14);
+    // windshield slant
+    f.lineTo(18, -6);
+    // hood
+    f.lineTo(24, -4);
+    f.lineTo(26, 3);
     f.closePath();
     f.fill();
-    // wheels
-    f.fillStyle = "#111";
-    const wp = Math.sin(a.wheelPhase || 0) * 0.5;
+    f.strokeStyle = LINE;
+    f.lineWidth = 1.3;
+    f.stroke();
+
+    // hood panel
+    f.fillStyle = TAN_L;
     f.beginPath();
-    f.arc(-12, 8 + wp, 5, 0, Math.PI * 2);
-    f.arc(12, 8 - wp, 5, 0, Math.PI * 2);
+    f.moveTo(16, -5);
+    f.lineTo(24, -3.5);
+    f.lineTo(25, 2);
+    f.lineTo(16, 2);
+    f.closePath();
     f.fill();
+    f.stroke();
+    // hood vents / grille lines
+    f.strokeStyle = LINE;
+    f.lineWidth = 0.9;
+    for (let i = 0; i < 4; i++) {
+      f.beginPath();
+      f.moveTo(18 + i * 1.6, -3);
+      f.lineTo(18 + i * 1.6, 1);
+      f.stroke();
+    }
+
+    // fender arches
+    f.fillStyle = TAN_D;
+    f.beginPath();
+    f.arc(-14, 6, 8, Math.PI, 0);
+    f.fill();
+    f.beginPath();
+    f.arc(13, 6, 8, Math.PI, 0);
+    f.fill();
+
+    // ── Doors ──
+    f.strokeStyle = LINE;
+    f.lineWidth = 1.1;
+    // rear door
+    f.strokeRect(-20, -10, 12, 12);
+    // front door
+    f.strokeRect(-7, -10, 14, 12);
+    // door handles
+    f.fillStyle = LINE;
+    f.fillRect(-11, -2, 3, 1.5);
+    f.fillRect(2, -2, 3, 1.5);
+
+    // ── Windows ──
+    f.fillStyle = GLASS;
+    // rear side window
+    f.fillRect(-18, -12, 8, 6);
+    f.strokeStyle = LINE;
+    f.strokeRect(-18, -12, 8, 6);
+    // front side window
+    f.fillRect(-5, -12, 9, 6);
+    f.strokeRect(-5, -12, 9, 6);
+    // windshield (angled)
+    f.beginPath();
+    f.moveTo(8, -12);
+    f.lineTo(16, -5.5);
+    f.lineTo(16, 0);
+    f.lineTo(8, 0);
+    f.closePath();
+    f.fill();
+    f.stroke();
+
+    // headlight
+    f.fillStyle = "#e8f0ff";
+    f.beginPath();
+    f.ellipse(24, -1, 2.5, 2, 0, 0, Math.PI * 2);
+    f.fill();
+    f.strokeStyle = LINE;
+    f.stroke();
+    // side mirror
+    f.fillStyle = TAN_D;
+    f.fillRect(10, -8, 2, 4);
+    f.fillStyle = "#88a";
+    f.fillRect(11, -9, 3, 2);
+
+    // bumper
+    f.fillStyle = "#4a4a40";
+    f.fillRect(24, 1, 4, 3);
+    f.fillRect(-26, 1, 3, 3);
+
+    // ── Roof / turret ring (M1151 Enhanced Armament Carrier) ──
+    f.fillStyle = TAN_D;
+    f.fillRect(-12, -18, 22, 5);
+    f.strokeStyle = LINE;
+    f.strokeRect(-12, -18, 22, 5);
+    // armored cupola
+    f.fillStyle = TAN;
+    f.beginPath();
+    f.moveTo(-6, -18);
+    f.lineTo(-4, -24);
+    f.lineTo(10, -24);
+    f.lineTo(12, -18);
+    f.closePath();
+    f.fill();
+    f.stroke();
+    // cupola window slit
+    f.fillStyle = GLASS;
+    f.fillRect(-1, -22, 6, 2.5);
+    f.strokeRect(-1, -22, 6, 2.5);
+
+    // ── Roof MG (M2-style) ──
+    f.fillStyle = "#2a2a2a";
+    // mount
+    f.fillRect(2, -26, 4, 3);
+    // receiver
+    f.fillRect(0, -28, 14, 3.5);
+    // barrel
+    f.fillStyle = "#1a1a1a";
+    f.fillRect(12, -27.5, 12, 2.2);
+    // muzzle
+    f.fillStyle = "#444";
+    f.fillRect(23, -28, 3, 3);
+    // ammo box
+    f.fillStyle = "#3a3a30";
+    f.fillRect(-2, -27, 4, 3);
+    // gunner shield
+    f.fillStyle = TAN_L;
+    f.beginPath();
+    f.moveTo(-2, -24);
+    f.lineTo(-4, -30);
+    f.lineTo(2, -30);
+    f.lineTo(4, -24);
+    f.closePath();
+    f.fill();
+    f.strokeStyle = LINE;
+    f.stroke();
+
+    // antenna
+    f.strokeStyle = "#222";
+    f.lineWidth = 1;
+    f.beginPath();
+    f.moveTo(-10, -18);
+    f.lineTo(-12, -32);
+    f.stroke();
+    f.fillStyle = "#c33";
+    f.beginPath();
+    f.arc(-12, -32, 1.5, 0, Math.PI * 2);
+    f.fill();
+
+    // subtle panel rivets
+    f.fillStyle = "rgba(40,30,15,0.35)";
+    for (let i = 0; i < 5; i++) {
+      f.beginPath();
+      f.arc(-22 + i * 9, 0, 0.8, 0, Math.PI * 2);
+      f.fill();
+    }
+
+    // HP bar
     if (a.maxHp && a.hp < a.maxHp) {
-      f.fillStyle = "rgba(0,0,0,0.5)";
-      f.fillRect(-12, -24, 24, 3);
+      f.fillStyle = "rgba(0,0,0,0.55)";
+      f.fillRect(-14, -36, 28, 3);
       f.fillStyle = "#6c6";
-      f.fillRect(-12, -24, 24 * Math.max(0, a.hp / a.maxHp), 3);
+      f.fillRect(-14, -36, 28 * Math.max(0, a.hp / a.maxHp), 3);
+    }
+    // muzzle flash when hunting/shooting
+    if (a.state === "hunt" && a.shootCooldown > 0 && a.shootCooldown < 5) {
+      f.fillStyle = "rgba(255,200,60,0.9)";
+      f.shadowColor = "#f80";
+      f.shadowBlur = 10;
+      f.beginPath();
+      f.arc(26, -26.5, 4 + Math.random() * 2, 0, Math.PI * 2);
+      f.fill();
+      f.shadowBlur = 0;
     }
     f.restore();
   }
