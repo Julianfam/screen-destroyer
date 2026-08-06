@@ -204,7 +204,7 @@
       var s = document.createElement("script");
       s.src = local
         ? "dist/screen-destroyer.js"
-        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@279a3aa/dist/screen-destroyer.js";
+        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@e122b47/dist/screen-destroyer.js";
       s.onload = function () {
         window.__sdBoot && window.__sdBoot();
       };
@@ -216,7 +216,7 @@
     const SOUND_BASE =
       /localhost|127\.0\.0\.1|file:/.test(location.origin + location.protocol)
         ? "Sound/"
-        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@279a3aa/Sound/";
+        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@e122b47/Sound/";
 
     window.__sdBoot = function () {
       function launchSD(extra) {
