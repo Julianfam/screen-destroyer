@@ -1273,26 +1273,37 @@
     beep(380, 0.05, "triangle", 0.03);
   }
 
-  /** Oldest humvee is convoy leader (only followers with lower age trail it) */
-  function getHumveeLeader(follower) {
-    let best = null;
-    let bestAge = -1;
+  /**
+   * Convoy order: oldest first (leader), then by convoyId.
+   * Each humvee follows the one immediately ahead → long tail, no stacking.
+   */
+  function getHumveeConvoyOrder() {
+    const list = [];
     for (let i = 0; i < agents.length; i++) {
-      const h = agents[i];
-      if (!h || h.kind !== "humvee") continue;
-      // prefer higher age; if tie, lower convoyId wins
-      if (
-        h.age > bestAge ||
-        (h.age === bestAge && (h.convoyId || 0) < (best ? best.convoyId || 0 : Infinity))
-      ) {
-        bestAge = h.age;
-        best = h;
+      if (agents[i] && agents[i].kind === "humvee") list.push(agents[i]);
+    }
+    list.sort(function (a, b) {
+      if (b.age !== a.age) return b.age - a.age;
+      return (a.convoyId || 0) - (b.convoyId || 0);
+    });
+    return list;
+  }
+
+  /** Push humvees apart so they never sit on top of each other */
+  function separateHumvees(self, minDist) {
+    const min = minDist != null ? minDist : 58;
+    for (let i = 0; i < agents.length; i++) {
+      const o = agents[i];
+      if (!o || o === self || o.kind !== "humvee") continue;
+      const dx = self.x - o.x;
+      const dy = self.y - o.y;
+      const d = Math.hypot(dx, dy) || 0.01;
+      if (d < min) {
+        const push = ((min - d) / min) * 2.8;
+        self.x += (dx / d) * push;
+        self.y += (dy / d) * push;
       }
     }
-    if (!best || best === follower) return null;
-    // only trail if we are not the global leader
-    if (follower && best.age < follower.age) return null;
-    return best;
   }
 
   /** Light progressive fire — small hit + burn status for a few seconds */
@@ -1640,18 +1651,19 @@
         continue;
       }
 
-      // ── US Humvee: convoy, enemies only T-800 + aliens ──
+      // ── US Humvee: long single-file convoy (each follows the one ahead) ──
       if (a.kind === "humvee") {
         a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
         a.soldierCd = Math.max(0, (a.soldierCd || 0) - 1);
         a.wheelPhase = (a.wheelPhase || 0) + 0.35;
         const enemy = findNearestAgent(a, (p) => isHumveeEnemy(p.kind));
-        const leader = getHumveeLeader(a);
-        const follow =
-          !enemy &&
-          leader &&
-          leader !== a &&
-          Math.hypot(leader.x - a.x, leader.y - a.y) > 8;
+        const convoy = getHumveeConvoyOrder();
+        const myIdx = convoy.indexOf(a);
+        const isLeader = myIdx <= 0;
+        const ahead = myIdx > 0 ? convoy[myIdx - 1] : null;
+        // spacing grows slightly with position so the tail stays long
+        const spacing = 70 + myIdx * 4;
+
         if (enemy && enemy.dist < (a.huntRange || 520)) {
           const desired = Math.atan2(enemy.agent.y - a.y, enemy.agent.x - a.x);
           a.angle = lerpAngle(a.angle, desired, 0.14);
@@ -1663,8 +1675,16 @@
             a.x -= Math.cos(a.angle) * a.speed * 0.35;
             a.y -= Math.sin(a.angle) * a.speed * 0.35;
           } else {
-            a.x += Math.cos(a.angle + Math.PI / 2) * a.speed * 0.4 * (a.age % 50 < 25 ? 1 : -1);
-            a.y += Math.sin(a.angle + Math.PI / 2) * a.speed * 0.4 * (a.age % 50 < 25 ? 1 : -1);
+            a.x +=
+              Math.cos(a.angle + Math.PI / 2) *
+              a.speed *
+              0.4 *
+              (a.age % 50 < 25 ? 1 : -1);
+            a.y +=
+              Math.sin(a.angle + Math.PI / 2) *
+              a.speed *
+              0.4 *
+              (a.age % 50 < 25 ? 1 : -1);
           }
           if (a.shootCooldown <= 0 && enemy.dist < 400) {
             a.shootCooldown = 7;
@@ -1674,32 +1694,41 @@
             spawnProjectile(mx, my, ang, "humvee", "humvee", a.damage || 1.2);
             soundMachineGun();
           }
-        } else if (follow) {
-          // convoy formation — trail behind leader with side offset
-          const side = (a.convoyId || 0) > (leader.convoyId || 0) ? 1 : -1;
-          const back = 55;
-          const lat = 28 * side;
-          const tx =
-            leader.x - Math.cos(leader.angle) * back + Math.cos(leader.angle + Math.PI / 2) * lat;
-          const ty =
-            leader.y - Math.sin(leader.angle) * back + Math.sin(leader.angle + Math.PI / 2) * lat;
+          // even in combat keep a little space so they don't stack
+          separateHumvees(a, 52);
+        } else if (ahead) {
+          // follow the humvee immediately in front → long single-file tail
+          const tx = ahead.x - Math.cos(ahead.angle) * spacing;
+          const ty = ahead.y - Math.sin(ahead.angle) * spacing;
+          const toSlot = Math.hypot(tx - a.x, ty - a.y);
+          const gap = Math.hypot(ahead.x - a.x, ahead.y - a.y);
           const desired = Math.atan2(ty - a.y, tx - a.x);
-          a.angle = lerpAngle(a.angle, desired, 0.12);
-          a.angle = lerpAngle(a.angle, leader.angle, 0.08);
+          a.angle = lerpAngle(a.angle, desired, 0.18);
+          a.angle = lerpAngle(a.angle, ahead.angle, 0.14);
           a.state = "convoy";
-          const dist = Math.hypot(tx - a.x, ty - a.y);
-          if (dist > 12) {
-            a.x += Math.cos(a.angle) * a.speed * 0.95;
-            a.y += Math.sin(a.angle) * a.speed * 0.95;
+
+          // brake if too close, speed up if falling behind
+          let spd = a.speed * 0.85;
+          if (gap < spacing * 0.7) spd = a.speed * 0.12;
+          else if (gap < spacing * 0.9) spd = a.speed * 0.4;
+          else if (gap > spacing * 1.6) spd = a.speed * 1.25;
+          else if (gap > spacing * 1.2) spd = a.speed * 1.05;
+          else spd = a.speed * 0.75;
+
+          if (toSlot > 3) {
+            a.x += Math.cos(a.angle) * spd;
+            a.y += Math.sin(a.angle) * spd;
           }
+          separateHumvees(a, spacing * 0.85);
         } else {
+          // convoy leader — patrol
           a.state = "walk";
-          if (Math.random() < 0.015) a.turn = (Math.random() - 0.5) * 0.06;
+          if (Math.random() < 0.015) a.turn = (Math.random() - 0.5) * 0.05;
           a.angle += a.turn || 0;
-          a.x += Math.cos(a.angle) * a.speed * 0.7;
-          a.y += Math.sin(a.angle) * a.speed * 0.7;
-          // lead humvee paints a road trail
+          a.x += Math.cos(a.angle) * a.speed * 0.75;
+          a.y += Math.sin(a.angle) * a.speed * 0.75;
           if (a.age % 3 === 0) paintSoft(a.x, a.y, 4, 0.15);
+          separateHumvees(a, 58);
         }
         clampAgentBounds(a, w, h);
         continue;
