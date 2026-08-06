@@ -282,6 +282,7 @@
     root.appendChild(canvas);
     root.appendChild(fxCanvas);
     root.appendChild(ui);
+    if (ui && ui._sideRail) root.appendChild(ui._sideRail);
     root.appendChild(buildClock());
     document.body.appendChild(root);
 
@@ -7585,6 +7586,71 @@
     }
   }
 
+  const TOOLS_PER_ROW = 10;
+
+  function selectTool(id) {
+    if (tool === "chainsaw" && id !== "chainsaw") stopChainsawHum();
+    if (tool === "flame" && id !== "flame") stopFlameHum();
+    if (tool === "ice" && id !== "ice") stopIceHum();
+    tool = id;
+    refreshToolbar();
+  }
+
+  function makeToolButton(t, compact) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "sd-tool" + (compact ? " sd-tool-compact" : "");
+    b.dataset.tool = t.id;
+    b.title = t.name + " (" + t.hotkey + ") — " + t.hint;
+    b.innerHTML =
+      '<span class="sd-tool-icon">' +
+      t.icon +
+      '</span><span class="sd-tool-name">' +
+      t.name +
+      "</span>";
+    b.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      selectTool(t.id);
+    });
+    return b;
+  }
+
+  /** Desktop: rows of max 10, centered */
+  function fillToolbarRows(tb) {
+    if (!tb) return;
+    tb.innerHTML = "";
+    for (let i = 0; i < TOOLS.length; i += TOOLS_PER_ROW) {
+      const row = document.createElement("div");
+      row.className = "sd-tool-row";
+      const slice = TOOLS.slice(i, i + TOOLS_PER_ROW);
+      for (let j = 0; j < slice.length; j++) {
+        row.appendChild(makeToolButton(slice[j], false));
+      }
+      tb.appendChild(row);
+    }
+  }
+
+  /** Mobile: full vertical scroll list (right rail) */
+  function fillSideRail(list) {
+    if (!list) return;
+    list.innerHTML = "";
+    for (let i = 0; i < TOOLS.length; i++) {
+      list.appendChild(makeToolButton(TOOLS[i], true));
+    }
+  }
+
+  function buildSideRail() {
+    const rail = document.createElement("aside");
+    rail.className = "sd-side-rail";
+    rail.id = "sd-side-rail";
+    rail.setAttribute("aria-label", "Arsenal menu");
+    rail.innerHTML =
+      '<div class="sd-side-rail-head">MENU</div>' +
+      '<div class="sd-side-rail-list" id="sd-side-rail-list"></div>';
+    rail.addEventListener("pointerdown", (ev) => ev.stopPropagation());
+    return rail;
+  }
+
   function buildUI() {
     const panel = document.createElement("div");
     panel.className = "sd-ui";
@@ -7611,26 +7677,13 @@
       <div class="sd-brush" id="sd-brush">Brush [ ] : ${brush}px</div>
     `;
 
+    const sideRail = buildSideRail();
+    panel._sideRail = sideRail;
+
     // defer bindings until in DOM
     queueMicrotask(() => {
-      const tb = panel.querySelector("#sd-toolbar");
-      TOOLS.forEach((t) => {
-        const b = document.createElement("button");
-        b.type = "button";
-        b.className = "sd-tool";
-        b.dataset.tool = t.id;
-        b.title = t.name + " (" + t.hotkey + ") — " + t.hint;
-        b.innerHTML = `<span class="sd-tool-icon">${t.icon}</span><span class="sd-tool-name">${t.name}</span>`;
-        b.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          if (tool === "chainsaw" && t.id !== "chainsaw") stopChainsawHum();
-          if (tool === "flame" && t.id !== "flame") stopFlameHum();
-          if (tool === "ice" && t.id !== "ice") stopIceHum();
-          tool = t.id;
-          refreshToolbar();
-        });
-        tb.appendChild(b);
-      });
+      fillToolbarRows(panel.querySelector("#sd-toolbar"));
+      fillSideRail(sideRail.querySelector("#sd-side-rail-list"));
       // background picker thumbnails
       const grid = panel.querySelector("#sd-bg-grid");
       BACKGROUNDS.forEach((bg, i) => {
@@ -8771,14 +8824,19 @@
       #screen-destroyer-root .sd-btn-muted.active {
         border-color: rgba(255,160,60,0.7); background: rgba(90,45,12,0.7);
       }
+      /* Desktop: centered rows of max 10 tools */
       #screen-destroyer-root .sd-toolbar {
-        display: flex; flex-wrap: nowrap; gap: 4px; overflow-x: auto;
-        pointer-events: auto; padding: 4px 0 6px; scrollbar-width: thin;
+        display: flex; flex-direction: column; align-items: center; gap: 4px;
+        pointer-events: auto; padding: 4px 0 6px; width: 100%;
+      }
+      #screen-destroyer-root .sd-tool-row {
+        display: flex; flex-wrap: nowrap; justify-content: center; gap: 4px;
+        max-width: 100%;
       }
       #screen-destroyer-root .sd-tool {
         flex: 0 0 auto; cursor: pointer; border: 1px solid rgba(255,255,255,0.12);
         background: rgba(12,16,28,0.85); color: #ddd; border-radius: 10px;
-        padding: 6px 8px; min-width: 64px; display: flex; flex-direction: column;
+        padding: 6px 8px; min-width: 58px; max-width: 72px; display: flex; flex-direction: column;
         align-items: center; gap: 2px; transition: 0.12s ease;
       }
       #screen-destroyer-root .sd-tool:hover { border-color: rgba(100,200,255,0.5); background: rgba(30,40,70,0.95); }
@@ -8787,7 +8845,59 @@
         box-shadow: 0 0 0 1px rgba(100,200,255,0.4), 0 0 16px rgba(80,160,255,0.25);
       }
       #screen-destroyer-root .sd-tool-icon { font-size: 18px; line-height: 1.2; }
-      #screen-destroyer-root .sd-tool-name { font-size: 9px; font-weight: 600; letter-spacing: 0.02em; opacity: 0.9; }
+      #screen-destroyer-root .sd-tool-name {
+        font-size: 9px; font-weight: 600; letter-spacing: 0.02em; opacity: 0.9;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 64px;
+      }
+      /* Mobile right rail — hidden on desktop */
+      #screen-destroyer-root .sd-side-rail {
+        display: none;
+      }
+      @media (max-width: 720px) {
+        #screen-destroyer-root .sd-toolbar { display: none !important; }
+        #screen-destroyer-root .sd-hint { display: none; }
+        #screen-destroyer-root .sd-brush { display: none; }
+        #screen-destroyer-root .sd-ui {
+          padding-right: 78px;
+        }
+        #screen-destroyer-root .sd-side-rail {
+          display: flex; flex-direction: column;
+          position: absolute; right: 0; top: 0; bottom: 0;
+          width: 74px; z-index: 6;
+          pointer-events: auto;
+          background: linear-gradient(180deg, rgba(6,10,20,0.92), rgba(8,12,22,0.96));
+          border-left: 1px solid rgba(100,180,255,0.22);
+          box-shadow: -8px 0 28px rgba(0,0,0,0.45);
+        }
+        #screen-destroyer-root .sd-side-rail-head {
+          flex: 0 0 auto;
+          font-size: 9px; font-weight: 800; letter-spacing: 0.14em;
+          color: var(--sd-accent); text-align: center;
+          padding: 10px 4px 6px;
+          border-bottom: 1px solid rgba(255,255,255,0.08);
+        }
+        #screen-destroyer-root .sd-side-rail-list {
+          flex: 1 1 auto; overflow-y: auto; overflow-x: hidden;
+          display: flex; flex-direction: column; gap: 4px;
+          padding: 6px 5px 14px;
+          -webkit-overflow-scrolling: touch;
+          scrollbar-width: thin;
+        }
+        #screen-destroyer-root .sd-side-rail .sd-tool {
+          width: 100%; min-width: 0; max-width: none;
+          padding: 7px 3px; border-radius: 9px;
+        }
+        #screen-destroyer-root .sd-side-rail .sd-tool-icon { font-size: 16px; }
+        #screen-destroyer-root .sd-side-rail .sd-tool-name {
+          font-size: 8px; max-width: 100%;
+        }
+        /* keep clock clear of rail */
+        #screen-destroyer-root .sd-clock {
+          right: 82px; top: 10px;
+          font-size: clamp(16px, 4.5vw, 22px);
+          padding: 6px 10px;
+        }
+      }
       #screen-destroyer-root .sd-hint {
         font-size: 12px; opacity: 0.85; pointer-events: none; min-height: 16px; margin-top: 2px;
       }
