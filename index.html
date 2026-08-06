@@ -193,46 +193,63 @@
     </section>
 
     <footer>
-      Screen Destroyer v1.6.5 · Demon · Jesus converts · revives
+      Screen Destroyer v1.7 · UFO triangular tractor beam (3s) · M1151 Humvee
     </footer>
   </div>
 
-  <script src="dist/screen-destroyer.js"></script>
+  <script>
+    // Local dist for file/localhost; pinned jsDelivr for production (force-refresh after deploy)
+    (function () {
+      var local = /localhost|127\.0\.0\.1|file:/.test(location.origin + location.protocol);
+      var s = document.createElement("script");
+      s.src = local
+        ? "dist/screen-destroyer.js"
+        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@42f0880/dist/screen-destroyer.js";
+      s.onload = function () {
+        window.__sdBoot && window.__sdBoot();
+      };
+      document.head.appendChild(s);
+    })();
+  </script>
   <script>
     // Local folder Sound/ or CDN when hosted
     const SOUND_BASE =
       /localhost|127\.0\.0\.1|file:/.test(location.origin + location.protocol)
         ? "Sound/"
-        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@main/Sound/";
+        : "https://cdn.jsdelivr.net/gh/Julianfam/screen-destroyer@42f0880/Sound/";
 
-    function launchSD(extra) {
-      return ScreenDestroyer.launch(
-        Object.assign({ sound: true, soundBase: SOUND_BASE }, extra || {})
-      );
-    }
+    window.__sdBoot = function () {
+      function launchSD(extra) {
+        return ScreenDestroyer.launch(
+          Object.assign({ sound: true, soundBase: SOUND_BASE }, extra || {})
+        );
+      }
 
-    const arsenal = document.getElementById("arsenal");
-    ScreenDestroyer.tools.forEach((t) => {
-      const d = document.createElement("div");
-      d.className = "card";
-      d.innerHTML = `<div class="ico">${t.icon}</div><h3>${t.name}</h3><p>Key <code>${t.hotkey}</code></p>`;
-      arsenal.appendChild(d);
-    });
+      const arsenal = document.getElementById("arsenal");
+      arsenal.innerHTML = "";
+      ScreenDestroyer.tools.forEach((t) => {
+        const d = document.createElement("div");
+        d.className = "card";
+        d.innerHTML = `<div class="ico">${t.icon}</div><h3>${t.name}</h3><p>Key <code>${t.hotkey}</code></p>`;
+        arsenal.appendChild(d);
+      });
 
-    document.getElementById("launch").onclick = () =>
-      launchSD({ startTool: "eraser" });
+      document.getElementById("launch").onclick = () =>
+        launchSD({ startTool: "eraser" });
 
-    document.getElementById("launch-ants").onclick = () =>
-      launchSD({ startTool: "ants" });
+      document.getElementById("launch-ants").onclick = () =>
+        launchSD({ startTool: "ants" });
 
-    document.getElementById("launch-space").onclick = () =>
-      launchSD({ startTool: "meteor" });
+      document.getElementById("launch-space").onclick = () =>
+        launchSD({ startTool: "meteor" });
 
-    ScreenDestroyer.mountButton({
-      label: "💥 Destroy",
-      position: "bottom-right",
-      launchOptions: { sound: true, soundBase: SOUND_BASE },
-    });
+      ScreenDestroyer.mountButton({
+        label: "💥 Destroy",
+        position: "bottom-right",
+        launchOptions: { sound: true, soundBase: SOUND_BASE },
+      });
+    };
+    if (window.ScreenDestroyer) window.__sdBoot();
   </script>
 </body>
 </html>
