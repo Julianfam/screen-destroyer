@@ -1027,7 +1027,7 @@
         maxHp: 3,
       };
     } else if (k === "optimus") {
-      // T-800 — weak alone, best in packs
+      // T-800 — endoskeleton armor (tanky vs MG / humvees)
       base = {
         speed: 1.45 + Math.random() * 0.25,
         eatSize: 0,
@@ -1037,10 +1037,10 @@
         shootCooldown: 0,
         huntRange: 9999,
         stepPhase: 0,
-        hp: 10,
-        maxHp: 10,
+        hp: 32,
+        maxHp: 32,
         damage: 1,
-        armor: 0.55,
+        armor: 0.32, // takes ~32% of incoming damage
       };
     } else if (k === "warrior") {
       base = {
@@ -1237,15 +1237,27 @@
         return false;
       }
     }
-    // T-800 armor vs lasers / projectiles / soft elemental
-    if (a.kind === "optimus" && a.armor && (cause === "laser" || cause === "slash" || cause === "burn")) {
-      d = Math.max(0.08, d * a.armor);
+    // T-800 endoskeleton armor — resists ALL damage types (was missing "blast" so humvees melted him)
+    if (a.kind === "optimus" && a.armor) {
+      d = Math.max(0.04, d * a.armor);
+      // extra plating vs vehicle MG / explosions
+      if (cause === "blast" || cause === "robot") {
+        d *= 0.55;
+      }
+      if (cause === "burn") {
+        d *= 0.7;
+      }
     }
     a.hp = (a.hp != null ? a.hp : 1) - d;
     a.hurtFlash = cause === "burn" ? 4 : 8;
-    // knockback (light for burn DoT)
+    // knockback (light for burn DoT / almost none for armored T-800)
     if (cause !== "burn") {
-      const kb = a.kind === "optimus" || a.kind === "humvee" || a.kind === "dragon" || a.kind === "ufo" ? 3 : 10;
+      const kb =
+        a.kind === "optimus"
+          ? 1.2
+          : a.kind === "humvee" || a.kind === "dragon" || a.kind === "ufo"
+            ? 3
+            : 10;
       a.x += (Math.random() - 0.5) * kb;
       a.y += (Math.random() - 0.5) * kb;
     }
