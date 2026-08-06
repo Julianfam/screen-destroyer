@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.6.8";
+  const VERSION = "1.7.4";
   const Z = 2147483000;
 
   // ─── Background scenarios (10 scenic stages) ─────────────────────
@@ -52,6 +52,7 @@
     { id: "anteater",  name: "Anteater",    icon: "🦡",  hotkey: "s", hint: "Oso hormiguero — eats ants & worms" },
     { id: "jesus",     name: "Jesus",       icon: "✝️",  hotkey: "j", hint: "Revives fallen · converts demons" },
     { id: "demon",     name: "Demon",       icon: "😈",  hotkey: "m", hint: "Attacks all — blind to Jesus" },
+    { id: "ironman",   name: "Iron Man",    icon: "🦾",  hotkey: "k", hint: "Follows mouse · repulsors · ally of Humvees" },
   ];
 
   // Sample files in /Sound (relative to page or options.soundBase)
@@ -1199,6 +1200,27 @@
         wingPhase: 0,
         clawT: 0,
       };
+    } else if (k === "ironman") {
+      // Red/gold flying suit — follows mouse, repulsor beams
+      base = {
+        speed: 3.4 + Math.random() * 0.3,
+        eatSize: 0,
+        hitR: 18,
+        scale: 1.2,
+        shootCooldown: 0,
+        huntRange: 340,
+        stepPhase: 0,
+        hp: 34,
+        maxHp: 34,
+        damage: 1.15,
+        armor: 0.42, // takes ~42% of incoming
+        flyBob: 0,
+        thrusterT: 0,
+        repulsorFlash: 0,
+        hostileMilitary: false, // becomes true if he fires on Humvees
+        hoverOffX: (Math.random() - 0.5) * 18,
+        hoverOffY: -28 - Math.random() * 12,
+      };
     } else {
       base = {
         speed: 0.28 + Math.random() * 0.22,
@@ -1222,6 +1244,7 @@
       anteater: 1,
       jesus: 1,
       demon: 1,
+      ironman: 1,
     };
     agents.push({
       kind: k,
@@ -1247,9 +1270,60 @@
   function isHumanMilitary(k) {
     return k === "humvee" || k === "soldier";
   }
-  /** Humvee/soldier enemies */
+  /** Animals Iron Man will hunt */
+  function isAnimalKind(k) {
+    return k === "ant" || k === "worm" || k === "anteater";
+  }
+  /** Humvee/soldier enemies (string kind — legacy) */
   function isHumveeEnemy(k) {
     return k === "optimus" || isAlienKind(k) || k === "demon";
+  }
+  /** Humvee targeting with Iron Man hostility */
+  function isHumveeEnemyAgent(self, p) {
+    if (!p || p === self) return false;
+    if (isHumveeEnemy(p.kind)) return true;
+    // Iron Man is ally until he (or military) turned hostile
+    if (p.kind === "ironman" && (p.hostileMilitary || self.hostileToIron)) return true;
+    return false;
+  }
+  /**
+   * Who Iron Man fights:
+   * - animals always
+   * - T-800, aliens, demons, dragons always
+   * - Humvees/soldiers only after hostility (he attacked them or they him)
+   * - never Jesus / other ironmen
+   */
+  function isIronmanEnemy(self, p) {
+    if (!p || p === self) return false;
+    if (p.kind === "ironman" || p.kind === "jesus") return false;
+    if (isAnimalKind(p.kind)) return true;
+    if (
+      p.kind === "optimus" ||
+      p.kind === "swarm" ||
+      p.kind === "ufo" ||
+      p.kind === "demon" ||
+      p.kind === "dragon" ||
+      p.kind === "warrior"
+    ) {
+      return true;
+    }
+    if (isHumanMilitary(p.kind)) {
+      return !!(self.hostileMilitary || p.hostileToIron);
+    }
+    return false;
+  }
+  /** After Iron Man damages military — they become enemies */
+  function markIronmanMilitaryHostile(iron, victim) {
+    if (!iron || iron.kind !== "ironman") return;
+    if (!victim || !isHumanMilitary(victim.kind)) return;
+    iron.hostileMilitary = true;
+    victim.hostileToIron = true;
+    // whole convoy turns against him
+    for (let i = 0; i < agents.length; i++) {
+      const ag = agents[i];
+      if (isHumanMilitary(ag.kind)) ag.hostileToIron = true;
+      if (ag.kind === "ironman") ag.hostileMilitary = true;
+    }
   }
 
   /** Deal damage; returns true if killed */
@@ -1269,13 +1343,29 @@
     }
     // T-800 endoskeleton armor — resists ALL damage types (was missing "blast" so humvees melted him)
     if (a.kind === "optimus" && a.armor) {
-      d = Math.max(0.04, d * a.armor);
-      // extra plating vs vehicle MG / explosions
-      if (cause === "blast" || cause === "robot") {
-        d *= 0.55;
+      // Iron Man duel: controlled chip damage so the fight lasts a few seconds
+      if (cause === "repulsor") {
+        d = Math.max(0.35, d * 0.55);
+      } else {
+        d = Math.max(0.04, d * a.armor);
+        // extra plating vs vehicle MG / explosions
+        if (cause === "blast" || cause === "robot") {
+          d *= 0.55;
+        }
+        if (cause === "burn") {
+          d *= 0.7;
+        }
       }
-      if (cause === "burn") {
-        d *= 0.7;
+    }
+    // Iron Man armor plating
+    if (a.kind === "ironman" && a.armor) {
+      if (cause === "blast" || cause === "robot") {
+        // T-800 fight chips plates over several seconds
+        d = Math.max(0.28, d * 0.48);
+      } else {
+        d = Math.max(0.06, d * a.armor);
+        if (cause === "burn") d *= 0.75;
+        if (cause === "laser" || cause === "slash") d *= 0.9;
       }
     }
     a.hp = (a.hp != null ? a.hp : 1) - d;
@@ -1283,7 +1373,7 @@
     // knockback (light for burn DoT / almost none for armored T-800)
     if (cause !== "burn") {
       const kb =
-        a.kind === "optimus"
+        a.kind === "optimus" || a.kind === "ironman"
           ? 1.2
           : a.kind === "humvee" || a.kind === "dragon" || a.kind === "ufo"
             ? 3
@@ -1691,7 +1781,7 @@
             }
           }
         }
-        // ally of anteater & Jesus — don't hunt them
+        // ally of anteater & Jesus — don't hunt them; fights Iron Man
         const prey = findNearestAgent(
           a,
           (p) => p.kind !== "optimus" && p.kind !== "anteater" && p.kind !== "jesus"
@@ -1737,7 +1827,7 @@
         a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
         a.soldierCd = Math.max(0, (a.soldierCd || 0) - 1);
         a.wheelPhase = (a.wheelPhase || 0) + 0.35;
-        const enemy = findNearestAgent(a, (p) => isHumveeEnemy(p.kind));
+        const enemy = findNearestAgent(a, (p) => isHumveeEnemyAgent(a, p));
         const convoy = getHumveeConvoyOrder();
         const myIdx = convoy.indexOf(a);
         const isLeader = myIdx <= 0;
@@ -1824,7 +1914,7 @@
           removeAgentRef(a, "fade");
           continue;
         }
-        const enemy = findNearestAgent(a, (p) => isHumveeEnemy(p.kind));
+        const enemy = findNearestAgent(a, (p) => isHumveeEnemyAgent(a, p));
         if (enemy && enemy.dist < (a.huntRange || 380)) {
           const desired = Math.atan2(enemy.agent.y - a.y, enemy.agent.x - a.x);
           a.angle = lerpAngle(a.angle, desired, 0.2);
@@ -1851,6 +1941,132 @@
           a.x += Math.cos(a.angle) * a.speed * 0.5;
           a.y += Math.sin(a.angle) * a.speed * 0.5;
         }
+        clampAgentBounds(a, w, h);
+        continue;
+      }
+
+      // ── Iron Man: follows mouse, repulsor fire at cursor / range threats ──
+      if (a.kind === "ironman") {
+        a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
+        if (a.repulsorFlash > 0) a.repulsorFlash--;
+        a.flyBob = (a.flyBob || 0) + 0.18;
+        a.stepPhase = a.flyBob;
+        a.thrusterT = (a.thrusterT || 0) + 1;
+
+        // follow mouse with hover offset (flies near cursor)
+        const tx = mouseX + (a.hoverOffX || 0);
+        const ty = mouseY + (a.hoverOffY || -30);
+        const dx = tx - a.x;
+        const dy = ty - a.y;
+        const distMouse = Math.hypot(dx, dy) || 1;
+        const bob = Math.sin(a.flyBob) * 2.2;
+        if (distMouse > 36) {
+          const spd = Math.min(a.speed, distMouse * 0.14);
+          a.x += (dx / distMouse) * spd;
+          a.y += (dy / distMouse) * spd + bob * 0.08;
+          a.state = "fly";
+        } else {
+          // hover drift near mouse
+          a.x += Math.cos(a.flyBob * 0.7) * 0.35;
+          a.y += Math.sin(a.flyBob) * 0.45 + bob * 0.05;
+          a.state = "hover";
+        }
+
+        // 1) target under cursor (including military — firing turns them hostile)
+        let target = null;
+        let targetDist = 9999;
+        const cursorR = 42;
+        for (let j = 0; j < agents.length; j++) {
+          const p = agents[j];
+          if (p === a) continue;
+          const dCur = Math.hypot(p.x - mouseX, p.y - mouseY);
+          if (dCur > cursorR + (p.hitR || 8)) continue;
+          // under mouse: any hostile OR military (so player can deliberately open fire)
+          const valid =
+            isIronmanEnemy(a, p) ||
+            isHumanMilitary(p.kind) ||
+            isAnimalKind(p.kind) ||
+            p.kind === "optimus" ||
+            p.kind === "swarm" ||
+            p.kind === "ufo" ||
+            p.kind === "demon" ||
+            p.kind === "dragon" ||
+            p.kind === "warrior";
+          if (!valid || p.kind === "jesus" || p.kind === "ironman") continue;
+          if (dCur < targetDist) {
+            target = p;
+            targetDist = Math.hypot(p.x - a.x, p.y - a.y);
+          }
+        }
+
+        // 2) nearest combat threat / animal in range (not friendly military)
+        if (!target) {
+          const near = findNearestAgent(a, (p) => isIronmanEnemy(a, p));
+          if (near && near.dist < (a.huntRange || 340)) {
+            target = near.agent;
+            targetDist = near.dist;
+          }
+        }
+
+        // 3) anything that got very close (ambush)
+        if (!target) {
+          const ambush = findNearestAgent(
+            a,
+            (p) =>
+              p.kind !== "ironman" &&
+              p.kind !== "jesus" &&
+              (isIronmanEnemy(a, p) || isAnimalKind(p.kind) || p.kind === "optimus")
+          );
+          if (ambush && ambush.dist < 70) {
+            target = ambush.agent;
+            targetDist = ambush.dist;
+          }
+        }
+
+        if (target) {
+          const aim = Math.atan2(target.y - a.y, target.x - a.x);
+          a.angle = lerpAngle(a.angle, aim, 0.28);
+          const shootRange = target.kind === "optimus" ? 300 : 320;
+          const minRange = 28;
+          if (a.shootCooldown <= 0 && targetDist < shootRange && targetDist > minRange * 0.35) {
+            // T-800 duel: slightly slower cadence so the fight lasts a few seconds
+            a.shootCooldown = target.kind === "optimus" ? 7 : 5;
+            a.repulsorFlash = 6;
+            const hx = a.x + Math.cos(a.angle) * 16;
+            const hy = a.y + Math.sin(a.angle) * 16;
+            const ang = a.angle + (Math.random() - 0.5) * 0.04;
+            const dmg =
+              target.kind === "optimus"
+                ? 0.85
+                : target.kind === "dragon" || target.kind === "ufo"
+                  ? 1.35
+                  : a.damage || 1.15;
+            spawnProjectile(hx, hy, ang, "ironman", "ironman", dmg);
+            // dual palm blast visual
+            if (target.kind === "optimus" || targetDist < 160) {
+              spawnProjectile(
+                a.x + Math.cos(a.angle + 0.35) * 12,
+                a.y + Math.sin(a.angle + 0.35) * 12,
+                ang + 0.05,
+                "ironman",
+                "ironman",
+                dmg * 0.55
+              );
+            }
+            playSfx("laser", { volume: 0.28, minGap: 45, maxMs: 120 }) || playLaserSynth();
+            beep(1400 + Math.random() * 400, 0.03, "sine", 0.035);
+          }
+          // close-range thruster punch
+          if (targetDist < 30 && a.shootCooldown <= 2) {
+            damageAgent(target, 0.45, "repulsor");
+            markIronmanMilitaryHostile(a, target);
+            paintCircle(target.x, target.y, 5, "#000");
+          }
+        } else {
+          // aim toward mouse when idle
+          a.angle = lerpAngle(a.angle, Math.atan2(mouseY - a.y, mouseX - a.x), 0.12);
+        }
+
         clampAgentBounds(a, w, h);
         continue;
       }
@@ -2085,6 +2301,7 @@
             p.kind === "dragon" ||
             p.kind === "anteater" ||
             p.kind === "demon" ||
+            p.kind === "ironman" ||
             (p.kind === "ufo" && Math.hypot(p.x - a.x, p.y - a.y) < 50)
         );
         if (prey) {
@@ -2111,6 +2328,7 @@
                 t.kind !== "dragon" &&
                 t.kind !== "anteater" &&
                 t.kind !== "demon" &&
+                t.kind !== "ironman" &&
                 t.kind !== "ufo"
               ) {
                 continue;
@@ -2779,7 +2997,7 @@
     const n =
       a.kind === "worm"
         ? 12
-        : a.kind === "optimus" || a.kind === "dragon"
+        : a.kind === "optimus" || a.kind === "dragon" || a.kind === "ironman"
           ? 14
           : a.kind === "humvee" || a.kind === "ufo"
             ? 12
@@ -2859,6 +3077,7 @@
         else if (d.kind === "ant" || d.kind === "warrior" || d.kind === "soldier")
           f.fillStyle = "rgba(180,10,20," + bf + ")";
         else if (d.kind === "optimus") f.fillStyle = "rgba(180,40,40," + bf + ")";
+        else if (d.kind === "ironman") f.fillStyle = "rgba(220,160,40," + bf + ")";
         else if (d.kind === "humvee") f.fillStyle = "rgba(80,100,50," + bf + ")";
         else if (d.kind === "dragon") f.fillStyle = "rgba(40,140,50," + bf + ")";
         else if (d.kind === "anteater") f.fillStyle = "rgba(120,80,40," + bf + ")";
@@ -3455,6 +3674,163 @@
     f.fill();
   }
 
+  /**
+   * Iron Man-style flying red/gold armor (original redraw, not a licensed asset).
+   * Follows mouse; repulsors glow when firing.
+   */
+  function drawDetailedIronman(f, a) {
+    const s = (a.scale || 1) * 1.15;
+    const bob = Math.sin(a.flyBob || 0) * 1.8;
+    const flash = a.repulsorFlash || 0;
+    const thr = 0.55 + 0.45 * Math.sin((a.thrusterT || 0) * 0.35);
+    f.save();
+    f.translate(a.x, a.y + bob);
+    f.rotate(a.angle);
+    f.scale(s, s);
+
+    // shadow
+    f.fillStyle = "rgba(0,0,0,0.3)";
+    f.beginPath();
+    f.ellipse(0, 14, 10, 3, 0, 0, Math.PI * 2);
+    f.fill();
+
+    // boot thrusters (rear when flying)
+    f.fillStyle = "rgba(80,180,255," + (0.35 + 0.45 * thr) + ")";
+    f.beginPath();
+    f.moveTo(-6, 10);
+    f.lineTo(-3, 10 + 6 * thr);
+    f.lineTo(0, 10);
+    f.closePath();
+    f.fill();
+    f.beginPath();
+    f.moveTo(2, 10);
+    f.lineTo(5, 10 + 6 * thr);
+    f.lineTo(8, 10);
+    f.closePath();
+    f.fill();
+    f.fillStyle = "rgba(255,220,100," + (0.5 * thr) + ")";
+    f.beginPath();
+    f.arc(-4.5, 11 + 3 * thr, 1.6, 0, Math.PI * 2);
+    f.arc(5, 11 + 3 * thr, 1.6, 0, Math.PI * 2);
+    f.fill();
+
+    // legs
+    const red = "#b01018";
+    const gold = "#d4a017";
+    f.fillStyle = red;
+    f.fillRect(-7, 2, 5.5, 9);
+    f.fillRect(1.5, 2, 5.5, 9);
+    f.fillStyle = gold;
+    f.fillRect(-7, 8, 5.5, 2.2);
+    f.fillRect(1.5, 8, 5.5, 2.2);
+
+    // torso armor
+    const body = f.createLinearGradient(-10, -12, 10, 8);
+    body.addColorStop(0, "#e02028");
+    body.addColorStop(0.45, "#9a0c12");
+    body.addColorStop(1, "#5a080c");
+    f.fillStyle = body;
+    f.beginPath();
+    f.moveTo(-9, -10);
+    f.lineTo(9, -10);
+    f.lineTo(8, 5);
+    f.lineTo(-8, 5);
+    f.closePath();
+    f.fill();
+    // gold chest plate rim
+    f.strokeStyle = gold;
+    f.lineWidth = 1.4;
+    f.strokeRect(-7, -8, 14, 10);
+    // arc reactor
+    f.fillStyle = "rgba(120,220,255,0.95)";
+    f.beginPath();
+    f.arc(0, -2, 3.4, 0, Math.PI * 2);
+    f.fill();
+    f.fillStyle = "rgba(220,255,255,0.95)";
+    f.beginPath();
+    f.arc(0, -2, 1.6, 0, Math.PI * 2);
+    f.fill();
+    f.strokeStyle = "rgba(80,180,255,0.8)";
+    f.lineWidth = 1;
+    f.beginPath();
+    f.arc(0, -2, 4.2, 0, Math.PI * 2);
+    f.stroke();
+
+    // shoulders / arms
+    f.fillStyle = red;
+    f.beginPath();
+    f.ellipse(-10, -8, 4, 3.5, 0, 0, Math.PI * 2);
+    f.ellipse(10, -8, 4, 3.5, 0, 0, Math.PI * 2);
+    f.fill();
+    f.fillStyle = gold;
+    f.fillRect(-12, -6, 4, 8);
+    f.fillRect(8, -6, 4, 8);
+    // gauntlets / repulsors
+    f.fillStyle = red;
+    f.beginPath();
+    f.ellipse(-11, 4, 3.2, 2.6, 0, 0, Math.PI * 2);
+    f.ellipse(11, 4, 3.2, 2.6, 0, 0, Math.PI * 2);
+    f.fill();
+    const ra = flash > 0 ? 0.95 : 0.55;
+    f.fillStyle = "rgba(160,230,255," + ra + ")";
+    f.beginPath();
+    f.arc(-11, 4, flash > 0 ? 3.2 : 1.8, 0, Math.PI * 2);
+    f.arc(11, 4, flash > 0 ? 3.2 : 1.8, 0, Math.PI * 2);
+    f.fill();
+    if (flash > 0) {
+      f.fillStyle = "rgba(255,255,220," + 0.85 + ")";
+      f.beginPath();
+      f.arc(-11, 4, 1.4, 0, Math.PI * 2);
+      f.arc(11, 4, 1.4, 0, Math.PI * 2);
+      f.fill();
+    }
+
+    // helmet
+    f.fillStyle = red;
+    f.beginPath();
+    f.ellipse(0, -15, 7.2, 7.5, 0, 0, Math.PI * 2);
+    f.fill();
+    // faceplate gold
+    f.fillStyle = gold;
+    f.beginPath();
+    f.moveTo(-4.5, -17);
+    f.lineTo(4.5, -17);
+    f.lineTo(5, -11);
+    f.lineTo(-5, -11);
+    f.closePath();
+    f.fill();
+    // eye slits
+    f.fillStyle = flash > 0 ? "rgba(180,240,255,1)" : "rgba(120,210,255,0.95)";
+    f.fillRect(-3.6, -15.2, 2.8, 1.4);
+    f.fillRect(0.8, -15.2, 2.8, 1.4);
+    // mouth slit
+    f.fillStyle = "#3a2008";
+    f.fillRect(-2.2, -12.5, 4.4, 0.9);
+
+    // hostile military indicator (small red mark)
+    if (a.hostileMilitary) {
+      f.fillStyle = "rgba(255,80,40,0.9)";
+      f.beginPath();
+      f.arc(8, -20, 2, 0, Math.PI * 2);
+      f.fill();
+    }
+
+    // HP bar
+    if (a.maxHp) {
+      f.fillStyle = "rgba(0,0,0,0.55)";
+      f.fillRect(-11, -26, 22, 3.2);
+      f.fillStyle = "#3cf";
+      f.fillRect(-11, -26, 22 * Math.max(0, a.hp / a.maxHp), 3.2);
+    }
+    if (a.hurtFlash > 0) {
+      f.fillStyle = "rgba(255,200,80,0.25)";
+      f.beginPath();
+      f.arc(0, 0, 16, 0, Math.PI * 2);
+      f.fill();
+    }
+    f.restore();
+  }
+
   function drawDetailedWarrior(f, a) {
     const s = (a.scale || 1) * 1.15;
     const step = Math.sin(a.stepPhase || a.legPhase) * 2.8;
@@ -3583,19 +3959,27 @@
     f.restore();
   }
 
-  // ─── Projectiles (alien / T-800 / humvee) ─────────────────────────
+  // ─── Projectiles (alien / T-800 / humvee / ironman) ────────────────
   function spawnProjectile(x, y, angle, kind, ownerKind, damage) {
     const speed =
-      kind === "alien" ? 6.8 : kind === "humvee" ? 12.5 : kind === "demon" ? 8.5 : 13;
+      kind === "alien"
+        ? 6.8
+        : kind === "humvee"
+          ? 12.5
+          : kind === "demon"
+            ? 8.5
+            : kind === "ironman"
+              ? 14.5
+              : 13;
     projectiles.push({
       x,
       y,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
-      life: kind === "alien" ? 48 : kind === "demon" ? 44 : 52,
+      life: kind === "alien" ? 48 : kind === "demon" ? 44 : kind === "ironman" ? 46 : 52,
       kind,
       ownerKind: ownerKind || kind,
-      r: kind === "alien" ? 3.2 : kind === "humvee" ? 2.8 : kind === "demon" ? 4 : 3.5,
+      r: kind === "alien" ? 3.2 : kind === "humvee" ? 2.8 : kind === "demon" ? 4 : kind === "ironman" ? 3.4 : 3.5,
       damage:
         damage != null
           ? damage
@@ -3605,7 +3989,9 @@
               ? 1.2
               : kind === "demon"
                 ? 1.4
-                : 1,
+                : kind === "ironman"
+                  ? 1.15
+                  : 1,
     });
     if (projectiles.length > 300) projectiles.splice(0, projectiles.length - 300);
   }
@@ -3617,18 +4003,43 @@
     if (p.kind === "demon" && (a.kind === "demon" || a.kind === "jesus")) return false;
     if (p.kind === "t800" && (a.kind === "optimus" || a.kind === "anteater" || a.kind === "jesus"))
       return false;
-    if (p.kind === "humvee") {
-      // military only hits T-800 + aliens + demons; ally of anteater/jesus
+    if (p.kind === "ironman") {
+      if (a.kind === "ironman" || a.kind === "jesus") return false;
+      // military only if hostility already or this hit will open fire (allow hit)
+      if (isHumanMilitary(a.kind)) return true;
       return (
+        isAnimalKind(a.kind) ||
+        a.kind === "optimus" ||
+        a.kind === "swarm" ||
+        a.kind === "ufo" ||
+        a.kind === "demon" ||
+        a.kind === "dragon" ||
+        a.kind === "warrior"
+      );
+    }
+    if (p.kind === "humvee") {
+      // military: T-800 + aliens + demons + hostile Iron Man
+      if (
         a.kind === "optimus" ||
         a.kind === "swarm" ||
         a.kind === "ufo" ||
         a.kind === "dragon" ||
         a.kind === "demon"
-      );
+      ) {
+        return true;
+      }
+      if (a.kind === "ironman" && (a.hostileMilitary || p.ownerKind === "humvee")) {
+        // only if Iron Man already hostile OR unit marked (checked on owner agent hard)
+        return !!a.hostileMilitary;
+      }
+      return false;
     }
     if (p.kind === "t800")
-      return a.kind !== "optimus" && a.kind !== "anteater" && a.kind !== "jesus";
+      return (
+        a.kind !== "optimus" &&
+        a.kind !== "anteater" &&
+        a.kind !== "jesus"
+      );
     if (p.kind === "alien") return a.kind !== "swarm" && a.kind !== "ufo";
     if (p.kind === "demon") return a.kind !== "demon" && a.kind !== "jesus";
     return true;
@@ -3651,10 +4062,32 @@
         const hitPad = p.kind === "t800" || p.kind === "humvee" ? 3 : 0;
         if (Math.hypot(a.x - p.x, a.y - p.y) <= (a.hitR || 8) + p.r + hitPad) {
           const cause =
-            p.kind === "alien" ? "laser" : p.kind === "demon" ? "burn" : "blast";
+            p.kind === "alien"
+              ? "laser"
+              : p.kind === "demon"
+                ? "burn"
+                : p.kind === "ironman"
+                  ? "repulsor"
+                  : "blast";
+          // Iron Man opening fire on military → they become enemies
+          if (p.kind === "ironman" && isHumanMilitary(a.kind)) {
+            let shooter = null;
+            for (let si = 0; si < agents.length; si++) {
+              if (agents[si].kind === "ironman") {
+                shooter = agents[si];
+                break;
+              }
+            }
+            markIronmanMilitaryHostile(shooter || { kind: "ironman", hostileMilitary: true }, a);
+          }
           damageAgent(a, p.damage || 1, cause);
           if (p.kind === "demon") applyBurn(a, { hitDmg: 0.1, duration: 80 });
-          paintCircle(p.x, p.y, p.kind === "alien" ? 5 : p.kind === "demon" ? 6 : 4, "#000");
+          paintCircle(
+            p.x,
+            p.y,
+            p.kind === "alien" ? 5 : p.kind === "demon" ? 6 : p.kind === "ironman" ? 5 : 4,
+            "#000"
+          );
           hit = true;
           break;
         }
@@ -3706,6 +4139,26 @@
         f.fillStyle = "rgba(255,200,40,0.95)";
         f.beginPath();
         f.arc(p.x, p.y, 2, 0, Math.PI * 2);
+        f.fill();
+        f.shadowBlur = 0;
+      } else if (p.kind === "ironman") {
+        // gold/cyan repulsor bolt
+        f.strokeStyle = "rgba(120,220,255,0.95)";
+        f.shadowColor = "#6cf";
+        f.shadowBlur = 10;
+        f.lineWidth = 2.4;
+        f.lineCap = "round";
+        f.beginPath();
+        f.moveTo(p.x - p.vx * 0.85, p.y - p.vy * 0.85);
+        f.lineTo(p.x + p.vx * 0.2, p.y + p.vy * 0.2);
+        f.stroke();
+        f.fillStyle = "rgba(255,230,120,0.95)";
+        f.beginPath();
+        f.arc(p.x, p.y, 2.4, 0, Math.PI * 2);
+        f.fill();
+        f.fillStyle = "rgba(200,255,255,0.9)";
+        f.beginPath();
+        f.arc(p.x, p.y, 1.1, 0, Math.PI * 2);
         f.fill();
         f.shadowBlur = 0;
       } else {
@@ -4961,6 +5414,7 @@
       else if (a.kind === "anteater") drawDetailedAnteater(fxCtx, a);
       else if (a.kind === "jesus") drawDetailedJesus(fxCtx, a);
       else if (a.kind === "demon") drawDetailedDemon(fxCtx, a);
+      else if (a.kind === "ironman") drawDetailedIronman(fxCtx, a);
       else drawDetailedAnt(fxCtx, a);
       drawAgentStatus(fxCtx, a);
       if (pull > 0 && a.kind !== "ufo") {
@@ -6608,6 +7062,12 @@
         spawnAnt(x, y, "demon");
         soundFlameCrackle();
         beep(70, 0.1, "sawtooth", 0.06);
+        break;
+      case "ironman":
+        spawnAnt(x, y, "ironman");
+        playSfx("laser", { volume: 0.35, minGap: 40, maxMs: 150 }) || playLaserSynth();
+        beep(980, 0.06, "sine", 0.05);
+        beep(1400, 0.05, "triangle", 0.04);
         break;
     }
   }
