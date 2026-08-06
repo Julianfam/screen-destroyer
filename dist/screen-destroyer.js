@@ -48,7 +48,7 @@
     { id: "warrior",   name: "Swordman",    icon: "⚔️",  hotkey: "p", hint: "Human warrior — sword melee (on foot)" },
     { id: "humvee",    name: "Humvee",      icon: "🪖",  hotkey: "h", hint: "US military — convoy, only vs T-800/aliens" },
     { id: "ufo",       name: "Alien Disc",  icon: "🛸",  hotkey: "d", hint: "Triangular tractor beam — 3s abduct" },
-    { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "8-bit fire dragon — attacks all" },
+    { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "Fire dragon — attacks all · fireproof" },
     { id: "anteater",  name: "Anteater",    icon: "🦡",  hotkey: "s", hint: "Oso hormiguero — eats ants & worms" },
     { id: "jesus",     name: "Jesus",       icon: "✝️",  hotkey: "j", hint: "Revives fallen · converts demons" },
     { id: "demon",     name: "Demon",       icon: "😈",  hotkey: "m", hint: "Attacks all — blind to Jesus" },
@@ -1368,6 +1368,11 @@
         if (cause === "laser" || cause === "slash") d *= 0.9;
       }
     }
+    // Dragon fire resistance (~94% vs fire/burn; still hurt by lasers, bullets, ice, etc.)
+    if (a.kind === "dragon" && (cause === "burn" || cause === "fire")) {
+      d *= 0.06;
+      if (d < 0.02) d = 0.02;
+    }
     a.hp = (a.hp != null ? a.hp : 1) - d;
     a.hurtFlash = cause === "burn" ? 4 : 8;
     // knockback (light for burn DoT / almost none for armored T-800)
@@ -1441,6 +1446,16 @@
   /** Light progressive fire — small hit + burn status for a few seconds */
   function applyBurn(a, opts) {
     if (!a) return;
+    // Dragons are fireproof — no burn DoT, only a tiny spark of damage
+    if (a.kind === "dragon") {
+      const o = opts || {};
+      if (o.hitDmg && o.hitDmg > 0) {
+        damageAgent(a, o.hitDmg * 0.06, "burn");
+      }
+      a.freezeTimer = 0; // fire still melts ice on scales
+      a.hurtFlash = 2;
+      return;
+    }
     const o = opts || {};
     let dur = o.duration != null ? o.duration : 160; // ~2.6s @60fps
     if (a.kind === "optimus") dur = Math.floor(dur * 0.65);
@@ -1478,6 +1493,8 @@
     for (let i = agents.length - 1; i >= 0; i--) {
       const a = agents[i];
       if (!a) continue;
+      // dragons shrug off fire cones (own breath + flamethrower)
+      if (a.kind === "dragon") continue;
       if (Math.hypot(a.x - x, a.y - y) <= r + (a.hitR || 8)) {
         applyBurn(a, { hitDmg: dmg, duration: 170 });
         n++;
@@ -1628,17 +1645,22 @@
 
       // ── Status: burn DoT (slow progressive damage + panic) ──
       if (a.burnTimer > 0) {
-        a.burnTimer--;
-        a.burnTick = (a.burnTick || 0) + 1;
-        // tick every ~0.25s — little damage, lasts a few seconds
-        if (a.burnTick % 16 === 0) {
-          const tick = a.kind === "optimus" ? 0.12 : a.kind === "warrior" ? 0.22 : 0.2;
-          if (damageAgent(a, tick, "burn")) continue;
+        // dragons never stay on fire
+        if (a.kind === "dragon") {
+          a.burnTimer = 0;
+        } else {
+          a.burnTimer--;
+          a.burnTick = (a.burnTick || 0) + 1;
+          // tick every ~0.25s — little damage, lasts a few seconds
+          if (a.burnTick % 16 === 0) {
+            const tick = a.kind === "optimus" ? 0.12 : a.kind === "warrior" ? 0.22 : 0.2;
+            if (damageAgent(a, tick, "burn")) continue;
+          }
+          // frantic jitter while on fire
+          a.x += (Math.random() - 0.5) * 1.2;
+          a.y += (Math.random() - 0.5) * 1.2;
+          a.angle += (Math.random() - 0.5) * 0.08;
         }
-        // frantic jitter while on fire
-        a.x += (Math.random() - 0.5) * 1.2;
-        a.y += (Math.random() - 0.5) * 1.2;
-        a.angle += (Math.random() - 0.5) * 0.08;
       }
 
       // ── Jesus: revives fallen one-by-one · converts demons to swordmen ──
