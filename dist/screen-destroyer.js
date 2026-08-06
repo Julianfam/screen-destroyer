@@ -29,7 +29,7 @@
     { id: "ants",      name: "Ants",        icon: "🐜",  hotkey: "2", hint: "Deploy 1 ant (bites + blood)" },
     { id: "bomb",      name: "Bomb",        icon: "💣",  hotkey: "3", hint: "Place a delayed explosion" },
     { id: "stamp",     name: "Stamp",       icon: "⭐",  hotkey: "4", hint: "Stamp space shapes" },
-    { id: "machinegun",name: "Machine Gun", icon: "🔫",  hotkey: "5", hint: "Hold to spray holes" },
+    { id: "machinegun",name: "Machine Gun", icon: "🔫",  hotkey: "5", hint: "Spray holes — tiny damage per bullet" },
     { id: "laser",     name: "Laser",       icon: "🔴",  hotkey: "6", hint: "Drag a burning beam" },
     { id: "flame",     name: "Flamethrower",icon: "🔥",  hotkey: "7", hint: "Chaotic flame gun — aim with mouse" },
     { id: "ice",       name: "Ice Thrower", icon: "❄️",  hotkey: "a", hint: "Frost spray — freezes ~10s" },
@@ -6191,14 +6191,27 @@
     }
   }
 
+  /** Tiny per-bullet damage (was one-shot kill) */
+  function gunDamageInRadius(x, y, r, dmg) {
+    for (let i = agents.length - 1; i >= 0; i--) {
+      const a = agents[i];
+      if (!a) continue;
+      if (Math.hypot(a.x - x, a.y - y) <= r + (a.hitR || 8)) {
+        // very little damage per pellet
+        damageAgent(a, dmg, "cut");
+      }
+    }
+  }
+
   function sprayGun(x, y) {
     for (let i = 0; i < 3; i++) {
       const jx = x + (Math.random() - 0.5) * 28;
       const jy = y + (Math.random() - 0.5) * 28;
       paintCircle(jx, jy, 2 + Math.random() * 3, "#000");
-      killAgentsInRadius(jx, jy, 10, "cut");
+      // ~0.06–0.1 per pellet — ants (1 HP) need several hits
+      gunDamageInRadius(jx, jy, 9, 0.07);
     }
-    killAgentsInRadius(x, y, 18, "cut");
+    gunDamageInRadius(x, y, 14, 0.05);
     const now = performance.now();
     if (now - lastGunShot > 55) {
       lastGunShot = now;
