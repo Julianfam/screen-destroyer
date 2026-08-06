@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.5.2";
+  const VERSION = "1.6.0";
   const Z = 2147483000;
 
   // ─── Tools (full arsenal) ─────────────────────────────────────────
@@ -30,8 +30,11 @@
     { id: "satellite", name: "Orbital Beam",icon: "🛰️",  hotkey: "y", hint: "Satellite laser from above" },
     { id: "worm",      name: "Pixel Worm",  icon: "🐛",  hotkey: "u", hint: "Deploy 1 worm — grows as it eats" },
     { id: "shockwave", name: "Shockwave",   icon: "💥",  hotkey: "i", hint: "Expanding ring blast" },
-    { id: "optimus",   name: "T-800",       icon: "🤖",  hotkey: "o", hint: "Terminator — enemy of all" },
-    { id: "warrior",   name: "Swordman",    icon: "⚔️",  hotkey: "p", hint: "Human warrior — sword melee" },
+    { id: "optimus",   name: "T-800",       icon: "🤖",  hotkey: "o", hint: "Terminator — weak alone, deploy many" },
+    { id: "warrior",   name: "Swordman",    icon: "⚔️",  hotkey: "p", hint: "Human warrior — sword melee (on foot)" },
+    { id: "humvee",    name: "Humvee",      icon: "🪖",  hotkey: "h", hint: "US military — convoy, only vs T-800/aliens" },
+    { id: "ufo",       name: "Alien Disc",  icon: "🛸",  hotkey: "d", hint: "Flying saucer — abduct + energy shield" },
+    { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "Attacks all with fire breath" },
   ];
 
   // Sample files in /Sound (relative to page or options.soundBase)
@@ -519,20 +522,20 @@
         maxHp: 3,
       };
     } else if (k === "optimus") {
-      // T-800 tank — strong vs aliens (one-shot lasers, heavy HP)
+      // T-800 — weak alone, best in packs
       base = {
-        speed: 1.7 + Math.random() * 0.3,
+        speed: 1.45 + Math.random() * 0.25,
         eatSize: 0,
-        hitR: 24,
-        scale: 1.4,
+        hitR: 20,
+        scale: 1.25,
         attackCooldown: 0,
         shootCooldown: 0,
         huntRange: 9999,
         stepPhase: 0,
-        hp: 30,
-        maxHp: 30,
-        damage: 8,
-        armor: 0.5, // half laser damage
+        hp: 10,
+        maxHp: 10,
+        damage: 1,
+        armor: 0.55,
       };
     } else if (k === "warrior") {
       base = {
@@ -548,6 +551,71 @@
         damage: 4,
         slashT: 0,
       };
+    } else if (k === "humvee") {
+      base = {
+        speed: 1.85 + Math.random() * 0.25,
+        eatSize: 0,
+        hitR: 26,
+        scale: 1.2,
+        shootCooldown: 0,
+        huntRange: 520,
+        stepPhase: 0,
+        hp: 16,
+        maxHp: 16,
+        damage: 1.2,
+        convoyId: Date.now() + Math.random(),
+        soldierCd: 0,
+        wheelPhase: 0,
+      };
+    } else if (k === "soldier") {
+      base = {
+        speed: 1.1 + Math.random() * 0.2,
+        eatSize: 0,
+        hitR: 10,
+        scale: 0.85,
+        shootCooldown: 0,
+        huntRange: 380,
+        stepPhase: 0,
+        hp: 3,
+        maxHp: 3,
+        damage: 0.9,
+        life: 900, // despawn eventually
+      };
+    } else if (k === "ufo") {
+      base = {
+        speed: 1.9 + Math.random() * 0.3,
+        eatSize: 0,
+        hitR: 28,
+        scale: 1.35,
+        shootCooldown: 0,
+        abductCd: 0,
+        huntRange: 9999,
+        stepPhase: 0,
+        hp: 14,
+        maxHp: 14,
+        damage: 1.5,
+        shield: 10,
+        maxShield: 10,
+        shieldFlash: 0,
+        flyH: 18 + Math.random() * 10,
+        beamT: 0,
+        abductTarget: null,
+      };
+    } else if (k === "dragon") {
+      base = {
+        speed: 1.5 + Math.random() * 0.25,
+        eatSize: 0,
+        hitR: 32,
+        scale: 1.6,
+        breathCd: 0,
+        huntRange: 9999,
+        stepPhase: 0,
+        hp: 28,
+        maxHp: 28,
+        damage: 0.35,
+        wingPhase: 0,
+        breathT: 0,
+      };
     } else {
       base = {
         speed: 0.28 + Math.random() * 0.22,
@@ -560,6 +628,15 @@
       };
     }
 
+    const huntKinds = {
+      optimus: 1,
+      swarm: 1,
+      warrior: 1,
+      humvee: 1,
+      soldier: 1,
+      ufo: 1,
+      dragon: 1,
+    };
     agents.push({
       kind: k,
       x,
@@ -568,7 +645,7 @@
       turn: (Math.random() - 0.5) * 0.04,
       age: 0,
       history: [],
-      state: k === "optimus" || k === "swarm" || k === "warrior" ? "hunt" : "walk",
+      state: huntKinds[k] ? "hunt" : "walk",
       pauseTimer: 0,
       nibbleCooldown: 0,
       lastBiteAge: -99,
@@ -578,10 +655,32 @@
     });
   }
 
+  function isAlienKind(k) {
+    return k === "swarm" || k === "ufo";
+  }
+  function isHumanMilitary(k) {
+    return k === "humvee" || k === "soldier";
+  }
+  /** Humvee/soldier enemies */
+  function isHumveeEnemy(k) {
+    return k === "optimus" || isAlienKind(k);
+  }
+
   /** Deal damage; returns true if killed */
   function damageAgent(a, dmg, cause) {
     if (!a) return false;
     let d = dmg;
+    // UFO energy shield absorbs hits with flash
+    if (a.kind === "ufo" && (a.shield || 0) > 0 && cause !== "burn") {
+      const absorb = Math.min(a.shield, d);
+      a.shield -= absorb;
+      d -= absorb;
+      a.shieldFlash = 14;
+      if (d <= 0.001) {
+        a.hurtFlash = 4;
+        return false;
+      }
+    }
     // T-800 armor vs lasers / projectiles / soft elemental
     if (a.kind === "optimus" && a.armor && (cause === "laser" || cause === "slash" || cause === "burn")) {
       d = Math.max(0.08, d * a.armor);
@@ -590,15 +689,54 @@
     a.hurtFlash = cause === "burn" ? 4 : 8;
     // knockback (light for burn DoT)
     if (cause !== "burn") {
-      const kb = a.kind === "optimus" ? 4 : 10;
+      const kb = a.kind === "optimus" || a.kind === "humvee" || a.kind === "dragon" || a.kind === "ufo" ? 3 : 10;
       a.x += (Math.random() - 0.5) * kb;
       a.y += (Math.random() - 0.5) * kb;
+    }
+    // Humvee under fire deploys two foot soldiers
+    if (a.kind === "humvee" && cause !== "burn" && (a.soldierCd || 0) <= 0) {
+      spawnHumveeSoldiers(a);
+      a.soldierCd = 90;
     }
     if (a.hp <= 0) {
       removeAgentRef(a, cause || "blast");
       return true;
     }
     return false;
+  }
+
+  function spawnHumveeSoldiers(humvee) {
+    if (!humvee) return;
+    for (let i = 0; i < 2; i++) {
+      const ang = humvee.angle + Math.PI + (i === 0 ? -0.6 : 0.6);
+      const sx = humvee.x + Math.cos(ang) * 28;
+      const sy = humvee.y + Math.sin(ang) * 28;
+      spawnAnt(sx, sy, "soldier");
+    }
+    beep(500, 0.04, "square", 0.04);
+    beep(380, 0.05, "triangle", 0.03);
+  }
+
+  /** Oldest humvee is convoy leader (only followers with lower age trail it) */
+  function getHumveeLeader(follower) {
+    let best = null;
+    let bestAge = -1;
+    for (let i = 0; i < agents.length; i++) {
+      const h = agents[i];
+      if (!h || h.kind !== "humvee") continue;
+      // prefer higher age; if tie, lower convoyId wins
+      if (
+        h.age > bestAge ||
+        (h.age === bestAge && (h.convoyId || 0) < (best ? best.convoyId || 0 : Infinity))
+      ) {
+        bestAge = h.age;
+        best = h;
+      }
+    }
+    if (!best || best === follower) return null;
+    // only trail if we are not the global leader
+    if (follower && best.age < follower.age) return null;
+    return best;
   }
 
   /** Light progressive fire — small hit + burn status for a few seconds */
@@ -766,52 +904,52 @@
         a.angle += (Math.random() - 0.5) * 0.08;
       }
 
-      // ── T-800 Terminator: enemy of ALL (ants, aliens, worms, warriors) ──
+      // ── T-800: weak alone — light damage, short bursts (deploy many) ──
       if (a.kind === "optimus") {
         a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
-        a.stepPhase = (a.stepPhase || 0) + 0.28;
-        // Hunt every non-T-800 agent on the screen
+        a.stepPhase = (a.stepPhase || 0) + 0.26;
+        // resist UFO tractor beam
+        if (a.abductLift) {
+          a.abductLift = Math.max(0, a.abductLift - 2);
+          a.y += 0.4;
+          if (a.shootCooldown <= 0) {
+            a.shootCooldown = 8;
+            const up = findNearestAgent(a, (p) => p.kind === "ufo");
+            if (up) {
+              const ang = Math.atan2(up.agent.y - a.y, up.agent.x - a.x);
+              spawnProjectile(a.x, a.y - 8, ang, "t800", "optimus", a.damage || 1);
+              soundMachineGun();
+              damageAgent(up.agent, 0.8, "blast");
+              if (up.agent.beamT) up.agent.beamT = 0;
+              if (up.agent.abductTarget === a) up.agent.abductTarget = null;
+            }
+          }
+        }
         const prey = findNearestAgent(a, (p) => p.kind !== "optimus");
         if (prey) {
           const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
-          a.angle = lerpAngle(a.angle, desired, 0.28);
+          a.angle = lerpAngle(a.angle, desired, 0.22);
           a.state = "hunt";
-          // aggressive chase vs everything; slightly harder on aliens/warriors
-          const hardTarget =
-            prey.agent.kind === "swarm" || prey.agent.kind === "warrior";
-          const chase = hardTarget ? 1.35 : 1.2;
-          const walk = prey.dist > 40 ? a.speed * chase : a.speed * 0.65;
+          const walk = prey.dist > 45 ? a.speed : a.speed * 0.55;
           a.x += Math.cos(a.angle) * walk;
           a.y += Math.sin(a.angle) * walk;
-          const range = hardTarget ? 480 : 420;
-          if (a.shootCooldown <= 0 && prey.dist < range) {
-            a.burstLeft = a.burstLeft > 0 ? a.burstLeft - 1 : 5;
-            if (a.burstLeft > 0) {
-              a.shootCooldown = 2;
-            } else {
-              a.shootCooldown = 7;
+          if (a.shootCooldown <= 0 && prey.dist < 360) {
+            a.burstLeft = a.burstLeft > 0 ? a.burstLeft - 1 : 2;
+            if (a.burstLeft > 0) a.shootCooldown = 5;
+            else {
+              a.shootCooldown = 18;
               a.burstLeft = 0;
             }
-            const rounds = hardTarget ? 3 : 2;
-            for (let b = 0; b < rounds; b++) {
-              const spread = (Math.random() - 0.5) * (hardTarget ? 0.06 : 0.1);
-              const ang = a.angle + spread;
-              const mx = a.x + Math.cos(a.angle) * 18;
-              const my = a.y + Math.sin(a.angle) * 18;
-              spawnProjectile(mx, my, ang, "t800", "optimus", a.damage || 8);
-            }
+            const ang = a.angle + (Math.random() - 0.5) * 0.12;
+            const mx = a.x + Math.cos(a.angle) * 16;
+            const my = a.y + Math.sin(a.angle) * 16;
+            spawnProjectile(mx, my, ang, "t800", "optimus", a.damage || 1);
             soundMachineGun();
-            paintCircle(
-              a.x + Math.cos(a.angle) * 20,
-              a.y + Math.sin(a.angle) * 20,
-              3,
-              "#000"
-            );
+            paintCircle(mx, my, 2, "#000");
           }
-          if (prey.dist < 30) {
-            damageAgent(prey.agent, (a.damage || 8) + 2, "robot");
-            paintCircle(prey.agent.x, prey.agent.y, 12, "#000");
-            soundRobotPunch();
+          if (prey.dist < 26) {
+            damageAgent(prey.agent, (a.damage || 1) + 0.5, "robot");
+            paintCircle(prey.agent.x, prey.agent.y, 8, "#000");
           }
         } else {
           a.state = "walk";
@@ -824,18 +962,304 @@
         continue;
       }
 
-      // ── Sword warrior: human melee ──
+      // ── US Humvee: convoy, enemies only T-800 + aliens ──
+      if (a.kind === "humvee") {
+        a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
+        a.soldierCd = Math.max(0, (a.soldierCd || 0) - 1);
+        a.wheelPhase = (a.wheelPhase || 0) + 0.35;
+        const enemy = findNearestAgent(a, (p) => isHumveeEnemy(p.kind));
+        const leader = getHumveeLeader(a);
+        const follow =
+          !enemy &&
+          leader &&
+          leader !== a &&
+          Math.hypot(leader.x - a.x, leader.y - a.y) > 8;
+        if (enemy && enemy.dist < (a.huntRange || 520)) {
+          const desired = Math.atan2(enemy.agent.y - a.y, enemy.agent.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.14);
+          a.state = "hunt";
+          if (enemy.dist > 120) {
+            a.x += Math.cos(a.angle) * a.speed;
+            a.y += Math.sin(a.angle) * a.speed;
+          } else if (enemy.dist < 70) {
+            a.x -= Math.cos(a.angle) * a.speed * 0.35;
+            a.y -= Math.sin(a.angle) * a.speed * 0.35;
+          } else {
+            a.x += Math.cos(a.angle + Math.PI / 2) * a.speed * 0.4 * (a.age % 50 < 25 ? 1 : -1);
+            a.y += Math.sin(a.angle + Math.PI / 2) * a.speed * 0.4 * (a.age % 50 < 25 ? 1 : -1);
+          }
+          if (a.shootCooldown <= 0 && enemy.dist < 400) {
+            a.shootCooldown = 7;
+            const ang = a.angle + (Math.random() - 0.5) * 0.08;
+            const mx = a.x + Math.cos(a.angle) * 22;
+            const my = a.y + Math.sin(a.angle) * 22;
+            spawnProjectile(mx, my, ang, "humvee", "humvee", a.damage || 1.2);
+            soundMachineGun();
+          }
+        } else if (follow) {
+          // convoy formation — trail behind leader with side offset
+          const side = (a.convoyId || 0) > (leader.convoyId || 0) ? 1 : -1;
+          const back = 55;
+          const lat = 28 * side;
+          const tx =
+            leader.x - Math.cos(leader.angle) * back + Math.cos(leader.angle + Math.PI / 2) * lat;
+          const ty =
+            leader.y - Math.sin(leader.angle) * back + Math.sin(leader.angle + Math.PI / 2) * lat;
+          const desired = Math.atan2(ty - a.y, tx - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.12);
+          a.angle = lerpAngle(a.angle, leader.angle, 0.08);
+          a.state = "convoy";
+          const dist = Math.hypot(tx - a.x, ty - a.y);
+          if (dist > 12) {
+            a.x += Math.cos(a.angle) * a.speed * 0.95;
+            a.y += Math.sin(a.angle) * a.speed * 0.95;
+          }
+        } else {
+          a.state = "walk";
+          if (Math.random() < 0.015) a.turn = (Math.random() - 0.5) * 0.06;
+          a.angle += a.turn || 0;
+          a.x += Math.cos(a.angle) * a.speed * 0.7;
+          a.y += Math.sin(a.angle) * a.speed * 0.7;
+          // lead humvee paints a road trail
+          if (a.age % 3 === 0) paintSoft(a.x, a.y, 4, 0.15);
+        }
+        clampAgentBounds(a, w, h);
+        continue;
+      }
+
+      // ── Foot soldier (deployed from humvee) ──
+      if (a.kind === "soldier") {
+        a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
+        a.stepPhase = (a.stepPhase || 0) + 0.28;
+        a.life = (a.life != null ? a.life : 900) - 1;
+        if (a.life <= 0) {
+          removeAgentRef(a, "fade");
+          continue;
+        }
+        const enemy = findNearestAgent(a, (p) => isHumveeEnemy(p.kind));
+        if (enemy && enemy.dist < (a.huntRange || 380)) {
+          const desired = Math.atan2(enemy.agent.y - a.y, enemy.agent.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.2);
+          a.state = "hunt";
+          if (enemy.dist > 90) {
+            a.x += Math.cos(a.angle) * a.speed;
+            a.y += Math.sin(a.angle) * a.speed;
+          }
+          if (a.shootCooldown <= 0 && enemy.dist < 280) {
+            a.shootCooldown = 12;
+            spawnProjectile(
+              a.x + Math.cos(a.angle) * 10,
+              a.y + Math.sin(a.angle) * 10,
+              a.angle + (Math.random() - 0.5) * 0.1,
+              "humvee",
+              "soldier",
+              a.damage || 0.9
+            );
+            soundMachineGun();
+          }
+        } else {
+          a.state = "walk";
+          a.angle += (Math.random() - 0.5) * 0.05;
+          a.x += Math.cos(a.angle) * a.speed * 0.5;
+          a.y += Math.sin(a.angle) * a.speed * 0.5;
+        }
+        clampAgentBounds(a, w, h);
+        continue;
+      }
+
+      // ── Alien disc (UFO): fly, abduct, shield ──
+      if (a.kind === "ufo") {
+        a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
+        a.abductCd = Math.max(0, (a.abductCd || 0) - 1);
+        a.stepPhase = (a.stepPhase || 0) + 0.12;
+        if (a.shieldFlash > 0) a.shieldFlash--;
+        // slow shield regen
+        if ((a.shield || 0) < (a.maxShield || 10) && a.age % 40 === 0) {
+          a.shield = Math.min(a.maxShield || 10, (a.shield || 0) + 0.5);
+        }
+        // hover bob
+        a.bob += 0.1;
+        const hover = Math.sin(a.bob) * 3;
+
+        // Continue / manage abduction beam
+        let beamTarget = a.abductTarget;
+        if (beamTarget && agents.indexOf(beamTarget) < 0) {
+          beamTarget = null;
+          a.abductTarget = null;
+          a.beamT = 0;
+        }
+        if (beamTarget) {
+          a.beamT = (a.beamT || 0) + 1;
+          const desired = Math.atan2(beamTarget.y - a.y, beamTarget.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.1);
+          // hold over target
+          a.x += (beamTarget.x - a.x) * 0.06;
+          a.y += (beamTarget.y - 40 - a.y) * 0.06 + hover * 0.1;
+          // T-800 resists
+          if (beamTarget.kind === "optimus") {
+            beamTarget.abductLift = Math.min(40, (beamTarget.abductLift || 0) + 1);
+            if (a.beamT > 45) {
+              // fails — T-800 breaks free
+              a.beamT = 0;
+              a.abductTarget = null;
+              a.abductCd = 50;
+              beamTarget.abductLift = 0;
+              damageAgent(a, 1.2, "blast");
+              a.shieldFlash = 16;
+            }
+          } else {
+            // lift and abduct
+            beamTarget.y -= 1.4;
+            beamTarget.x += (a.x - beamTarget.x) * 0.08;
+            beamTarget.freezeTimer = 4;
+            if (a.beamT > 55 || beamTarget.y < a.y - 10) {
+              removeAgentRef(beamTarget, "abduct");
+              a.abductTarget = null;
+              a.beamT = 0;
+              a.abductCd = 70;
+              beep(900, 0.08, "sine", 0.05);
+              paintCircle(a.x, a.y + 20, 10, "#000");
+            }
+          }
+          clampAgentBounds(a, w, h);
+          continue;
+        }
+
+        // Prefer abduct targets: ants first, then warrior/humvee, then try T-800
+        const abductPrey = findNearestAgent(
+          a,
+          (p) =>
+            p.kind === "ant" ||
+            p.kind === "warrior" ||
+            p.kind === "humvee" ||
+            p.kind === "soldier" ||
+            p.kind === "optimus"
+        );
+        // also shoot at humvees / warriors / T-800
+        const shootPrey = findNearestAgent(
+          a,
+          (p) =>
+            p.kind === "humvee" ||
+            p.kind === "warrior" ||
+            p.kind === "soldier" ||
+            p.kind === "optimus" ||
+            p.kind === "dragon"
+        );
+
+        if (abductPrey && a.abductCd <= 0 && abductPrey.dist < 220) {
+          const desired = Math.atan2(abductPrey.agent.y - a.y, abductPrey.agent.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.14);
+          a.state = "hunt";
+          a.x += Math.cos(a.angle) * a.speed * 1.05;
+          a.y += Math.sin(a.angle) * a.speed * 0.9 + hover * 0.15;
+          if (abductPrey.dist < 55) {
+            a.abductTarget = abductPrey.agent;
+            a.beamT = 0;
+          }
+        } else if (shootPrey && shootPrey.dist < 480) {
+          const desired = Math.atan2(shootPrey.agent.y - a.y, shootPrey.agent.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.12);
+          a.state = "hunt";
+          if (shootPrey.dist > 160) {
+            a.x += Math.cos(a.angle) * a.speed;
+            a.y += Math.sin(a.angle) * a.speed * 0.85 + hover * 0.1;
+          } else {
+            a.x += Math.cos(a.angle + Math.PI / 2) * a.speed * 0.5 * (a.age % 60 < 30 ? 1 : -1);
+            a.y += Math.sin(a.angle + Math.PI / 2) * a.speed * 0.35;
+          }
+          if (a.shootCooldown <= 0 && shootPrey.dist < 340) {
+            a.shootCooldown = 22;
+            spawnProjectile(
+              a.x,
+              a.y + 12,
+              a.angle + (Math.random() - 0.5) * 0.05,
+              "alien",
+              "ufo",
+              a.damage || 1.5
+            );
+            playSfx("laser", { volume: 0.55, minGap: 40, maxMs: 220 }) || playLaserSynth();
+          }
+        } else {
+          a.state = "walk";
+          if (Math.random() < 0.02) a.turn = (Math.random() - 0.5) * 0.08;
+          a.angle += (a.turn || 0) + Math.sin(a.age * 0.03) * 0.02;
+          a.x += Math.cos(a.angle) * a.speed * 0.75;
+          a.y += Math.sin(a.angle) * a.speed * 0.55 + hover * 0.2;
+        }
+        clampAgentBounds(a, w, h);
+        continue;
+      }
+
+      // ── Dragon: enemy of all, fire breath ──
+      if (a.kind === "dragon") {
+        a.breathCd = Math.max(0, (a.breathCd || 0) - 1);
+        if (a.breathT > 0) a.breathT--;
+        a.wingPhase = (a.wingPhase || 0) + 0.2;
+        a.stepPhase = a.wingPhase;
+        const prey = findNearestAgent(a, (p) => p.kind !== "dragon");
+        if (prey) {
+          const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.12);
+          a.state = "hunt";
+          const walk = prey.dist > 90 ? a.speed : a.speed * 0.5;
+          a.x += Math.cos(a.angle) * walk;
+          a.y += Math.sin(a.angle) * walk * 0.9;
+          if (a.breathCd <= 0 && prey.dist < 220) {
+            a.breathCd = 28;
+            a.breathT = 16;
+            // fire cone
+            const mx = a.x + Math.cos(a.angle) * 30;
+            const my = a.y + Math.sin(a.angle) * 30;
+            spawnFlameJet(mx, my, a.angle, 1.2);
+            spawnFire(mx + Math.cos(a.angle) * 40, my + Math.sin(a.angle) * 40, {
+              intensity: 0.9,
+              life: 40,
+              radius: 20,
+              soft: true,
+              ang: a.angle,
+            });
+            burnAgentsInRadius(mx, my, 36, 0.22);
+            for (let b = 1; b <= 4; b++) {
+              burnAgentsInRadius(
+                a.x + Math.cos(a.angle) * (30 + b * 28),
+                a.y + Math.sin(a.angle) * (30 + b * 28),
+                22,
+                0.15
+              );
+            }
+            soundFlameCrackle();
+            beep(90, 0.08, "sawtooth", 0.05);
+          }
+          if (prey.dist < 40) {
+            applyBurn(prey.agent, { hitDmg: 0.3, duration: 120 });
+            damageAgent(prey.agent, 0.4, "burn");
+          }
+        } else {
+          a.state = "walk";
+          if (Math.random() < 0.02) a.turn = (Math.random() - 0.5) * 0.05;
+          a.angle += a.turn || 0;
+          a.x += Math.cos(a.angle) * a.speed * 0.6;
+          a.y += Math.sin(a.angle) * a.speed * 0.5;
+        }
+        clampAgentBounds(a, w, h);
+        continue;
+      }
+
+      // ── Sword warrior: melee — on foot, struggles vs flying UFO ──
       if (a.kind === "warrior") {
         a.swingCooldown = Math.max(0, (a.swingCooldown || 0) - 1);
         if (a.slashT > 0) a.slashT--;
         a.stepPhase = (a.stepPhase || 0) + 0.24;
+        // allies with humvee — don't attack military; can't reach flying disc well
         const prey = findNearestAgent(
           a,
           (p) =>
             p.kind === "swarm" ||
             p.kind === "worm" ||
             p.kind === "ant" ||
-            p.kind === "optimus"
+            p.kind === "optimus" ||
+            p.kind === "dragon" ||
+            (p.kind === "ufo" && Math.hypot(p.x - a.x, p.y - a.y) < 50)
         );
         if (prey) {
           const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
@@ -843,11 +1267,12 @@
           a.state = "hunt";
           a.x += Math.cos(a.angle) * a.speed;
           a.y += Math.sin(a.angle) * a.speed;
-          if (prey.dist < 42 && a.swingCooldown <= 0) {
+          // UFO is flying — warrior rarely connects (only if very close)
+          const canHitUfo = prey.agent.kind !== "ufo" || prey.dist < 38;
+          if (canHitUfo && prey.dist < 42 && a.swingCooldown <= 0) {
             a.swingCooldown = 12;
             a.slashT = 12;
             soundSword();
-            // arc slash damage
             const slashR = 48;
             for (let j = agents.length - 1; j >= 0; j--) {
               const t = agents[j];
@@ -856,25 +1281,26 @@
                 t.kind !== "swarm" &&
                 t.kind !== "worm" &&
                 t.kind !== "ant" &&
-                t.kind !== "optimus"
+                t.kind !== "optimus" &&
+                t.kind !== "dragon" &&
+                t.kind !== "ufo"
               ) {
                 continue;
               }
               const d = Math.hypot(t.x - a.x, t.y - a.y);
               if (d > slashR) continue;
+              if (t.kind === "ufo" && d > 40) continue;
               let angTo = Math.atan2(t.y - a.y, t.x - a.x);
               let da = angTo - a.angle;
               while (da > Math.PI) da -= Math.PI * 2;
               while (da < -Math.PI) da += Math.PI * 2;
               if (Math.abs(da) < 1.25) {
-                // extra damage vs aliens
                 const dmg =
                   (a.damage || 4) + (t.kind === "swarm" ? 2 : 0);
                 damageAgent(t, dmg, "slash");
                 paintLine(a.x, a.y, t.x, t.y, 2.5, "#000");
               }
             }
-            // sword trail paint
             const sa = a.angle - 0.9;
             const ea = a.angle + 0.9;
             for (let s = 0; s < 6; s++) {
@@ -908,7 +1334,10 @@
             p.kind === "ant" ||
             p.kind === "worm" ||
             p.kind === "optimus" ||
-            p.kind === "warrior"
+            p.kind === "warrior" ||
+            p.kind === "humvee" ||
+            p.kind === "soldier" ||
+            p.kind === "dragon"
         );
         if (prey && prey.dist < (a.huntRange || 480)) {
           const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
@@ -1111,9 +1540,21 @@
   }
 
   function spawnDeath(a, cause) {
+    if (cause === "abduct" || cause === "fade") {
+      // no gore for beam lift / soldier despawn
+      return;
+    }
     const bits = [];
     const n =
-      a.kind === "worm" ? 12 : a.kind === "optimus" ? 14 : a.kind === "warrior" ? 10 : 7;
+      a.kind === "worm"
+        ? 12
+        : a.kind === "optimus" || a.kind === "dragon"
+          ? 14
+          : a.kind === "humvee" || a.kind === "ufo"
+            ? 12
+            : a.kind === "warrior"
+              ? 10
+              : 7;
     for (let i = 0; i < n; i++) {
       const ang = Math.random() * Math.PI * 2;
       const sp = 0.8 + Math.random() * 2.5;
@@ -1181,11 +1622,14 @@
       }
       for (const b of d.bits) {
         const bf = Math.max(0, b.life / 20);
-        if (d.kind === "swarm") f.fillStyle = "rgba(160,170,180," + bf + ")";
+        if (d.kind === "swarm" || d.kind === "ufo")
+          f.fillStyle = "rgba(160,170,180," + bf + ")";
         else if (d.kind === "worm") f.fillStyle = "rgba(60,140,70," + bf + ")";
-        else if (d.kind === "ant" || d.kind === "warrior")
+        else if (d.kind === "ant" || d.kind === "warrior" || d.kind === "soldier")
           f.fillStyle = "rgba(180,10,20," + bf + ")";
         else if (d.kind === "optimus") f.fillStyle = "rgba(180,40,40," + bf + ")";
+        else if (d.kind === "humvee") f.fillStyle = "rgba(80,100,50," + bf + ")";
+        else if (d.kind === "dragon") f.fillStyle = "rgba(40,140,50," + bf + ")";
         else f.fillStyle = "rgba(40,20,12," + bf + ")";
         f.beginPath();
         f.arc(b.x, b.y, b.r, 0, Math.PI * 2);
@@ -1695,21 +2139,47 @@
     f.restore();
   }
 
-  // ─── Projectiles (alien laser + T-800 rounds) ─────────────────────
+  // ─── Projectiles (alien / T-800 / humvee) ─────────────────────────
   function spawnProjectile(x, y, angle, kind, ownerKind, damage) {
-    const speed = kind === "alien" ? 6.8 : 14;
+    const speed = kind === "alien" ? 6.8 : kind === "humvee" ? 12.5 : 13;
     projectiles.push({
       x,
       y,
       vx: Math.cos(angle) * speed,
       vy: Math.sin(angle) * speed,
-      life: kind === "alien" ? 48 : 55,
+      life: kind === "alien" ? 48 : 52,
       kind,
       ownerKind: ownerKind || kind,
-      r: kind === "alien" ? 3.2 : 4.5,
-      damage: damage != null ? damage : kind === "t800" ? 8 : 1,
+      r: kind === "alien" ? 3.2 : kind === "humvee" ? 2.8 : 3.5,
+      damage:
+        damage != null
+          ? damage
+          : kind === "t800"
+            ? 1
+            : kind === "humvee"
+              ? 1.2
+              : 1,
     });
-    if (projectiles.length > 280) projectiles.splice(0, projectiles.length - 280);
+    if (projectiles.length > 300) projectiles.splice(0, projectiles.length - 300);
+  }
+
+  function projectileCanHit(p, a) {
+    if (!a) return false;
+    // friendly fire rules
+    if (p.kind === "alien" && (a.kind === "swarm" || a.kind === "ufo")) return false;
+    if (p.kind === "t800" && a.kind === "optimus") return false;
+    if (p.kind === "humvee") {
+      // military only hits T-800 + aliens (+ dragon if in way)
+      return (
+        a.kind === "optimus" ||
+        a.kind === "swarm" ||
+        a.kind === "ufo" ||
+        a.kind === "dragon"
+      );
+    }
+    if (p.kind === "t800") return a.kind !== "optimus";
+    if (p.kind === "alien") return a.kind !== "swarm" && a.kind !== "ufo";
+    return true;
   }
 
   function updateProjectiles() {
@@ -1719,27 +2189,17 @@
       p.y += p.vy;
       p.life--;
       if (p.life % 2 === 0) {
-        paintCircle(p.x, p.y, p.kind === "alien" ? 1.8 : 1.2, "#000");
+        paintCircle(p.x, p.y, p.kind === "alien" ? 1.8 : 1.1, "#000");
       }
 
       let hit = false;
       for (let j = agents.length - 1; j >= 0; j--) {
         const a = agents[j];
-        if (!a) continue;
-        // friendly fire: don't hit own side
-        if (p.kind === "alien" && a.kind === "swarm") continue;
-        if (p.kind === "t800" && a.kind === "optimus") continue;
-        // T-800 bullets hit EVERYONE else (ants, aliens, worms, warriors)
-        if (p.kind === "t800") {
-          // ok — fall through to hit test
-        } else if (p.kind === "alien") {
-          // alien lasers hit all non-aliens
-          if (a.kind === "swarm") continue;
-        }
-        const hitPad = p.kind === "t800" ? 4 : 0;
+        if (!projectileCanHit(p, a)) continue;
+        const hitPad = p.kind === "t800" || p.kind === "humvee" ? 3 : 0;
         if (Math.hypot(a.x - p.x, a.y - p.y) <= (a.hitR || 8) + p.r + hitPad) {
           damageAgent(a, p.damage || 1, p.kind === "alien" ? "laser" : "blast");
-          paintCircle(p.x, p.y, p.kind === "t800" ? 7 : 5, "#000");
+          paintCircle(p.x, p.y, p.kind === "alien" ? 5 : 4, "#000");
           hit = true;
           break;
         }
@@ -1766,6 +2226,20 @@
         f.fillStyle = "#cfc";
         f.beginPath();
         f.arc(p.x, p.y, 2.2, 0, Math.PI * 2);
+        f.fill();
+      } else if (p.kind === "humvee") {
+        f.strokeStyle = "rgba(255,220,80,0.95)";
+        f.shadowColor = "#fc0";
+        f.shadowBlur = 5;
+        f.lineWidth = 2;
+        f.lineCap = "round";
+        f.beginPath();
+        f.moveTo(p.x - p.vx * 0.65, p.y - p.vy * 0.65);
+        f.lineTo(p.x + p.vx * 0.2, p.y + p.vy * 0.2);
+        f.stroke();
+        f.fillStyle = "#fff8c0";
+        f.beginPath();
+        f.arc(p.x, p.y, 1.6, 0, Math.PI * 2);
         f.fill();
       } else {
         f.strokeStyle = "rgba(255,60,40,0.95)";
@@ -1921,6 +2395,244 @@
     }
   }
 
+  function drawDetailedHumvee(f, a) {
+    const s = (a.scale || 1) * 1.1;
+    f.save();
+    f.translate(a.x, a.y);
+    f.rotate(a.angle);
+    f.scale(s, s);
+    // shadow
+    f.fillStyle = "rgba(0,0,0,0.35)";
+    f.beginPath();
+    f.ellipse(0, 10, 22, 6, 0, 0, Math.PI * 2);
+    f.fill();
+    // chassis
+    f.fillStyle = "#3d5a2e";
+    f.fillRect(-20, -8, 40, 16);
+    f.fillStyle = "#2a3f1f";
+    f.fillRect(-18, -14, 28, 10);
+    // windshield
+    f.fillStyle = "rgba(120,180,220,0.55)";
+    f.fillRect(-4, -13, 12, 7);
+    // gun turret
+    f.fillStyle = "#2a2a2a";
+    f.fillRect(2, -18, 14, 5);
+    f.fillRect(14, -19, 8, 3);
+    // US star
+    f.fillStyle = "#fff";
+    f.beginPath();
+    f.moveTo(-10, -2);
+    for (let i = 0; i < 5; i++) {
+      const ang = -Math.PI / 2 + (i * 2 * Math.PI) / 5;
+      f.lineTo(-10 + Math.cos(ang) * 4, -2 + Math.sin(ang) * 4);
+      const ang2 = ang + Math.PI / 5;
+      f.lineTo(-10 + Math.cos(ang2) * 1.6, -2 + Math.sin(ang2) * 1.6);
+    }
+    f.closePath();
+    f.fill();
+    // wheels
+    f.fillStyle = "#111";
+    const wp = Math.sin(a.wheelPhase || 0) * 0.5;
+    f.beginPath();
+    f.arc(-12, 8 + wp, 5, 0, Math.PI * 2);
+    f.arc(12, 8 - wp, 5, 0, Math.PI * 2);
+    f.fill();
+    if (a.maxHp && a.hp < a.maxHp) {
+      f.fillStyle = "rgba(0,0,0,0.5)";
+      f.fillRect(-12, -24, 24, 3);
+      f.fillStyle = "#6c6";
+      f.fillRect(-12, -24, 24 * Math.max(0, a.hp / a.maxHp), 3);
+    }
+    f.restore();
+  }
+
+  function drawDetailedSoldier(f, a) {
+    const s = (a.scale || 1) * 1.05;
+    const step = Math.sin(a.stepPhase || 0) * 2;
+    f.save();
+    f.translate(a.x, a.y);
+    f.rotate(a.angle);
+    f.scale(s, s);
+    f.fillStyle = "rgba(0,0,0,0.25)";
+    f.beginPath();
+    f.ellipse(0, 9, 7, 2.5, 0, 0, Math.PI * 2);
+    f.fill();
+    // legs
+    f.fillStyle = "#3a4a2a";
+    f.fillRect(-3.5, 2, 2.5, 7 + step);
+    f.fillRect(1, 2, 2.5, 7 - step);
+    // body camo
+    f.fillStyle = "#4a5c32";
+    f.fillRect(-5, -8, 10, 12);
+    // helmet
+    f.fillStyle = "#3a4a28";
+    f.beginPath();
+    f.arc(0, -11, 4.5, 0, Math.PI * 2);
+    f.fill();
+    f.fillStyle = "#2a2a2a";
+    f.fillRect(3, -10, 10, 2.5);
+    f.restore();
+  }
+
+  function drawDetailedUfo(f, a) {
+    const s = (a.scale || 1) * 1.15;
+    const bob = Math.sin(a.bob || 0) * 3;
+    f.save();
+    f.translate(a.x, a.y + bob);
+    // abduction beam
+    if (a.beamT > 0 && a.abductTarget) {
+      const t = a.abductTarget;
+      const bx = t.x - a.x;
+      const by = t.y - (a.y + bob);
+      const g = f.createLinearGradient(0, 8, bx, by);
+      g.addColorStop(0, "rgba(120,255,180,0.55)");
+      g.addColorStop(1, "rgba(80,255,160,0.05)");
+      f.fillStyle = g;
+      f.beginPath();
+      f.moveTo(-10, 10);
+      f.lineTo(10, 10);
+      f.lineTo(bx + 14, by);
+      f.lineTo(bx - 14, by);
+      f.closePath();
+      f.fill();
+    }
+    f.rotate(a.angle * 0.15);
+    f.scale(s, s);
+    // shadow
+    f.fillStyle = "rgba(0,0,0,0.25)";
+    f.beginPath();
+    f.ellipse(0, 22, 22, 5, 0, 0, Math.PI * 2);
+    f.fill();
+    // disc
+    const body = f.createLinearGradient(0, -10, 0, 12);
+    body.addColorStop(0, "#c8d4e0");
+    body.addColorStop(0.5, "#6a7a90");
+    body.addColorStop(1, "#3a4a5a");
+    f.fillStyle = body;
+    f.beginPath();
+    f.ellipse(0, 0, 28, 10, 0, 0, Math.PI * 2);
+    f.fill();
+    // dome
+    f.fillStyle = "rgba(140,255,200,0.55)";
+    f.beginPath();
+    f.ellipse(0, -4, 12, 8, 0, Math.PI, 0);
+    f.fill();
+    // lights
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + (a.age || 0) * 0.05;
+      f.fillStyle = i % 2 === 0 ? "#0f8" : "#8f0";
+      f.beginPath();
+      f.arc(Math.cos(ang) * 18, Math.sin(ang) * 5, 2.2, 0, Math.PI * 2);
+      f.fill();
+    }
+    // energy shield bubble when flash or shield damaged
+    const sh = a.shield != null ? a.shield : 0;
+    const maxSh = a.maxShield || 10;
+    if ((a.shieldFlash || 0) > 0 || sh < maxSh) {
+      const flash = (a.shieldFlash || 0) / 14;
+      const alpha = Math.max(0.15, flash * 0.75) * (0.4 + 0.6 * (sh / maxSh));
+      f.strokeStyle = "rgba(100,220,255," + alpha + ")";
+      f.lineWidth = 2 + flash * 3;
+      f.shadowColor = "#4cf";
+      f.shadowBlur = 8 + flash * 16;
+      f.beginPath();
+      f.ellipse(0, 0, 32 + flash * 4, 16 + flash * 3, 0, 0, Math.PI * 2);
+      f.stroke();
+      f.shadowBlur = 0;
+      // hex shimmer on hit
+      if (flash > 0.2) {
+        f.strokeStyle = "rgba(200,255,255," + flash * 0.6 + ")";
+        f.lineWidth = 1;
+        for (let i = 0; i < 6; i++) {
+          const ang = (i / 6) * Math.PI * 2;
+          f.beginPath();
+          f.arc(Math.cos(ang) * 26, Math.sin(ang) * 12, 4, 0, Math.PI * 2);
+          f.stroke();
+        }
+      }
+    }
+    // shield + hp bars
+    if (maxSh > 0) {
+      f.fillStyle = "rgba(0,0,0,0.45)";
+      f.fillRect(-14, -22, 28, 3);
+      f.fillStyle = "#4df";
+      f.fillRect(-14, -22, 28 * Math.max(0, sh / maxSh), 3);
+    }
+    if (a.maxHp && a.hp < a.maxHp) {
+      f.fillStyle = "rgba(0,0,0,0.45)";
+      f.fillRect(-14, -26, 28, 3);
+      f.fillStyle = "#8f8";
+      f.fillRect(-14, -26, 28 * Math.max(0, a.hp / a.maxHp), 3);
+    }
+    f.restore();
+  }
+
+  function drawDetailedDragon(f, a) {
+    const s = (a.scale || 1) * 1.1;
+    const wing = Math.sin(a.wingPhase || 0) * 0.55;
+    f.save();
+    f.translate(a.x, a.y);
+    f.rotate(a.angle);
+    f.scale(s, s);
+    f.fillStyle = "rgba(0,0,0,0.3)";
+    f.beginPath();
+    f.ellipse(0, 14, 26, 7, 0, 0, Math.PI * 2);
+    f.fill();
+    // wings
+    f.fillStyle = "rgba(40,120,60,0.85)";
+    f.beginPath();
+    f.moveTo(-4, -4);
+    f.quadraticCurveTo(-20, -28 - wing * 20, -36, -6 + wing * 8);
+    f.quadraticCurveTo(-18, -8, -4, 2);
+    f.fill();
+    f.beginPath();
+    f.moveTo(-4, -4);
+    f.quadraticCurveTo(8, -30 - wing * 18, 28, -10 + wing * 6);
+    f.quadraticCurveTo(10, -6, -2, 2);
+    f.fill();
+    // body
+    const body = f.createLinearGradient(-20, -10, 20, 10);
+    body.addColorStop(0, "#1a5a28");
+    body.addColorStop(0.5, "#2d8a3e");
+    body.addColorStop(1, "#0f3a18");
+    f.fillStyle = body;
+    f.beginPath();
+    f.ellipse(0, 0, 22, 11, 0, 0, Math.PI * 2);
+    f.fill();
+    // head
+    f.fillStyle = "#247a34";
+    f.beginPath();
+    f.ellipse(20, -2, 10, 7, 0.1, 0, Math.PI * 2);
+    f.fill();
+    // jaw / fire glow when breathing
+    if ((a.breathT || 0) > 0) {
+      f.fillStyle = "rgba(255,140,40,0.85)";
+      f.beginPath();
+      f.ellipse(30, 0, 8 + a.breathT * 0.4, 4, 0, 0, Math.PI * 2);
+      f.fill();
+    }
+    // eye
+    f.fillStyle = "#ff3030";
+    f.beginPath();
+    f.arc(24, -4, 2, 0, Math.PI * 2);
+    f.fill();
+    // tail
+    f.strokeStyle = "#1a5a28";
+    f.lineWidth = 5;
+    f.lineCap = "round";
+    f.beginPath();
+    f.moveTo(-20, 0);
+    f.quadraticCurveTo(-34, 8 + Math.sin(a.wingPhase || 0) * 4, -42, 2);
+    f.stroke();
+    if (a.maxHp && a.hp < a.maxHp) {
+      f.fillStyle = "rgba(0,0,0,0.5)";
+      f.fillRect(-14, -28, 28, 3);
+      f.fillStyle = "#f84";
+      f.fillRect(-14, -28, 28 * Math.max(0, a.hp / a.maxHp), 3);
+    }
+    f.restore();
+  }
+
   function drawAgentsFx() {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -1937,6 +2649,10 @@
       else if (a.kind === "worm") drawDetailedWorm(fxCtx, a);
       else if (a.kind === "optimus") drawDetailedOptimus(fxCtx, a);
       else if (a.kind === "warrior") drawDetailedWarrior(fxCtx, a);
+      else if (a.kind === "humvee") drawDetailedHumvee(fxCtx, a);
+      else if (a.kind === "soldier") drawDetailedSoldier(fxCtx, a);
+      else if (a.kind === "ufo") drawDetailedUfo(fxCtx, a);
+      else if (a.kind === "dragon") drawDetailedDragon(fxCtx, a);
       else drawDetailedAnt(fxCtx, a);
       drawAgentStatus(fxCtx, a);
     }
@@ -3166,6 +3882,21 @@
       case "warrior":
         spawnAnt(x, y, "warrior");
         soundSword();
+        break;
+      case "humvee":
+        spawnAnt(x, y, "humvee");
+        soundMachineGun();
+        beep(120, 0.06, "square", 0.04);
+        break;
+      case "ufo":
+        spawnAnt(x, y, "ufo");
+        playSfx("laser", { volume: 0.4, minGap: 30, maxMs: 200 }) || playLaserSynth();
+        beep(880, 0.08, "sine", 0.05);
+        break;
+      case "dragon":
+        spawnAnt(x, y, "dragon");
+        soundFlameCrackle();
+        beep(70, 0.12, "sawtooth", 0.06);
         break;
     }
   }
