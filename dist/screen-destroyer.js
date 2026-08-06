@@ -47,7 +47,7 @@
     { id: "optimus",   name: "T-800",       icon: "🤖",  hotkey: "o", hint: "Armed Terminator — damage reveals metal" },
     { id: "warrior",   name: "Swordman",    icon: "⚔️",  hotkey: "p", hint: "Human warrior — sword melee (on foot)" },
     { id: "humvee",    name: "Humvee",      icon: "🪖",  hotkey: "h", hint: "US military — convoy, only vs T-800/aliens" },
-    { id: "ufo",       name: "Alien Disc",  icon: "🛸",  hotkey: "d", hint: "Flying saucer — abduct + energy shield" },
+    { id: "ufo",       name: "Alien Disc",  icon: "🛸",  hotkey: "d", hint: "Triangular tractor beam — 3s abduct" },
     { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "8-bit fire dragon — attacks all" },
     { id: "anteater",  name: "Anteater",    icon: "🦡",  hotkey: "s", hint: "Oso hormiguero — eats ants & worms" },
     { id: "jesus",     name: "Jesus",       icon: "✝️",  hotkey: "j", hint: "Revives fallen · converts demons" },
@@ -1108,6 +1108,9 @@
         flyH: 18 + Math.random() * 10,
         beamT: 0,
         abductTarget: null,
+        abductStartX: 0,
+        abductStartY: 0,
+        abductDur: 180, // 3s @ 60fps
       };
     } else if (k === "dragon") {
       base = {
@@ -1468,6 +1471,35 @@
 
       if (a.hurtFlash) a.hurtFlash--;
 
+      // ── Being pulled by triangular tractor beam (UFO drives position) ──
+      if (a.abductPull > 0 && a.kind !== "ufo") {
+        const stillLocked = agents.some((u) => u.kind === "ufo" && u.abductTarget === a);
+        if (!stillLocked) {
+          a.abductPull = 0;
+          a.abductLift = 0;
+        } else {
+          // still allow T-800 thrash/fire while locked
+          if (a.kind === "optimus") {
+            a.abductLift = Math.max(a.abductLift || 0, 1);
+            a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
+            a.x += (Math.random() - 0.5) * 1.4;
+            a.y += (Math.random() - 0.5) * 1.0;
+            if (a.shootCooldown <= 0) {
+              a.shootCooldown = 16;
+              const up = findNearestAgent(a, (p) => p.kind === "ufo" && p.abductTarget === a);
+              if (up) {
+                const ang = Math.atan2(up.agent.y - a.y, up.agent.x - a.x);
+                spawnProjectile(a.x, a.y - 8, ang, "t800", "optimus", a.damage || 1);
+                soundMachineGun();
+                damageAgent(up.agent, 0.3, "blast");
+              }
+            }
+          }
+          clampAgentBounds(a, w, h);
+          continue;
+        }
+      }
+
       // ── Status: freeze (skip AI completely) ~10s ──
       if (a.freezeTimer > 0) {
         a.freezeTimer--;
@@ -1617,20 +1649,21 @@
       if (a.kind === "optimus") {
         a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
         a.stepPhase = (a.stepPhase || 0) + 0.26;
-        // resist UFO tractor beam
-        if (a.abductLift) {
-          a.abductLift = Math.max(0, a.abductLift - 2);
-          a.y += 0.4;
+        // resist UFO tractor — thrash & fire while locked, but beam holds full 3s
+        if (a.abductLift || a.abductPull > 0) {
+          a.abductLift = Math.max(0, (a.abductLift || 0) - 1);
+          // struggle shake (position is driven by UFO beam each frame)
+          a.x += (Math.random() - 0.5) * 1.2;
+          a.y += (Math.random() - 0.5) * 0.8;
           if (a.shootCooldown <= 0) {
-            a.shootCooldown = 8;
-            const up = findNearestAgent(a, (p) => p.kind === "ufo");
+            a.shootCooldown = 14;
+            const up = findNearestAgent(a, (p) => p.kind === "ufo" && p.abductTarget === a);
             if (up) {
               const ang = Math.atan2(up.agent.y - a.y, up.agent.x - a.x);
               spawnProjectile(a.x, a.y - 8, ang, "t800", "optimus", a.damage || 1);
               soundMachineGun();
-              damageAgent(up.agent, 0.8, "blast");
-              if (up.agent.beamT) up.agent.beamT = 0;
-              if (up.agent.abductTarget === a) up.agent.abductTarget = null;
+              damageAgent(up.agent, 0.35, "blast");
+              // do NOT cancel beam early — full 3s resist then UFO AI breaks free
             }
           }
         }
@@ -1812,7 +1845,8 @@
         a.bob += 0.1;
         const hover = Math.sin(a.bob) * 3;
 
-        // Continue / manage abduction beam
+        // Continue / manage abduction beam (triangular tractor, ~3 seconds)
+        const ABDUCT_FRAMES = a.abductDur || 180;
         let beamTarget = a.abductTarget;
         if (beamTarget && agents.indexOf(beamTarget) < 0) {
           beamTarget = null;
@@ -1821,42 +1855,59 @@
         }
         if (beamTarget) {
           a.beamT = (a.beamT || 0) + 1;
-          const desired = Math.atan2(beamTarget.y - a.y, beamTarget.x - a.x);
-          a.angle = lerpAngle(a.angle, desired, 0.1);
-          // hold over target
-          a.x += (beamTarget.x - a.x) * 0.06;
-          a.y += (beamTarget.y - 40 - a.y) * 0.06 + hover * 0.1;
-          // T-800 resists
+          const progress = Math.min(1, a.beamT / ABDUCT_FRAMES);
+          // smoothstep — slow start, fast mid, ease into ship
+          const ease = progress * progress * (3 - 2 * progress);
+          const destX = a.x;
+          const destY = a.y + 14 + hover;
+          // lock start pos once
+          if (a.beamT === 1) {
+            a.abductStartX = beamTarget.x;
+            a.abductStartY = beamTarget.y;
+          }
+          const sx = a.abductStartX != null ? a.abductStartX : beamTarget.x;
+          const sy = a.abductStartY != null ? a.abductStartY : beamTarget.y;
+          // pull victim from distance along the ray
+          beamTarget.x = sx + (destX - sx) * ease;
+          beamTarget.y = sy + (destY - sy) * ease;
+          beamTarget.freezeTimer = 8;
+          beamTarget.angle = (beamTarget.angle || 0) + 0.12 + progress * 0.2;
+          beamTarget.abductPull = progress; // for draw shrink
+          // UFO holds position / slight hover toward mid-point
+          const midX = (sx + destX) * 0.5;
+          const midY = (sy + destY) * 0.5 - 30;
+          a.x += (midX - a.x) * 0.02;
+          a.y += (midY - a.y) * 0.02 + hover * 0.08;
+          a.state = "abduct";
+
+          // T-800 fights the beam the whole 3s then breaks free
           if (beamTarget.kind === "optimus") {
-            beamTarget.abductLift = Math.min(40, (beamTarget.abductLift || 0) + 1);
-            if (a.beamT > 45) {
-              // fails — T-800 breaks free
+            beamTarget.abductLift = Math.min(60, (beamTarget.abductLift || 0) + 1);
+            if (a.beamT >= ABDUCT_FRAMES) {
               a.beamT = 0;
               a.abductTarget = null;
-              a.abductCd = 50;
+              a.abductCd = 90;
               beamTarget.abductLift = 0;
-              damageAgent(a, 1.2, "blast");
-              a.shieldFlash = 16;
+              beamTarget.abductPull = 0;
+              damageAgent(a, 1.5, "blast");
+              a.shieldFlash = 18;
+              beep(200, 0.1, "sawtooth", 0.06);
             }
-          } else {
-            // lift and abduct
-            beamTarget.y -= 1.4;
-            beamTarget.x += (a.x - beamTarget.x) * 0.08;
-            beamTarget.freezeTimer = 4;
-            if (a.beamT > 55 || beamTarget.y < a.y - 10) {
-              removeAgentRef(beamTarget, "abduct");
-              a.abductTarget = null;
-              a.beamT = 0;
-              a.abductCd = 70;
-              beep(900, 0.08, "sine", 0.05);
-              paintCircle(a.x, a.y + 20, 10, "#000");
-            }
+          } else if (a.beamT >= ABDUCT_FRAMES) {
+            // swallowed after full 3s pull
+            removeAgentRef(beamTarget, "abduct");
+            a.abductTarget = null;
+            a.beamT = 0;
+            a.abductCd = 80;
+            beep(900, 0.1, "sine", 0.06);
+            beep(1200, 0.08, "sine", 0.04);
+            paintCircle(a.x, a.y + 16, 12, "#000");
           }
           clampAgentBounds(a, w, h);
           continue;
         }
 
-        // Prefer abduct: ants, anteater, warrior/humvee, then try T-800
+        // Prefer abduct from range (triangular beam reaches out)
         const abductPrey = findNearestAgent(
           a,
           (p) =>
@@ -1865,9 +1916,9 @@
             p.kind === "warrior" ||
             p.kind === "humvee" ||
             p.kind === "soldier" ||
-            p.kind === "optimus"
+            p.kind === "optimus" ||
+            p.kind === "worm"
         );
-        // also shoot at humvees / warriors / T-800
         const shootPrey = findNearestAgent(
           a,
           (p) =>
@@ -1878,15 +1929,28 @@
             p.kind === "dragon"
         );
 
-        if (abductPrey && a.abductCd <= 0 && abductPrey.dist < 220) {
+        // lock beam from distance — no need to get close
+        if (abductPrey && a.abductCd <= 0 && abductPrey.dist < 340) {
           const desired = Math.atan2(abductPrey.agent.y - a.y, abductPrey.agent.x - a.x);
-          a.angle = lerpAngle(a.angle, desired, 0.14);
+          a.angle = lerpAngle(a.angle, desired, 0.1);
           a.state = "hunt";
-          a.x += Math.cos(a.angle) * a.speed * 1.05;
-          a.y += Math.sin(a.angle) * a.speed * 0.9 + hover * 0.15;
-          if (abductPrey.dist < 55) {
+          // stay back a bit so the long triangular ray is visible
+          if (abductPrey.dist > 200) {
+            a.x += Math.cos(a.angle) * a.speed * 0.7;
+            a.y += Math.sin(a.angle) * a.speed * 0.55 + hover * 0.12;
+          } else if (abductPrey.dist < 90) {
+            a.x -= Math.cos(a.angle) * a.speed * 0.4;
+            a.y -= Math.sin(a.angle) * a.speed * 0.3;
+          } else {
+            // fire triangular tractor from range (~3s pull)
             a.abductTarget = abductPrey.agent;
-            a.beamT = 0;
+            a.beamT = 1;
+            a.abductStartX = abductPrey.agent.x;
+            a.abductStartY = abductPrey.agent.y;
+            a.abductDur = 180; // 3 seconds @ 60fps
+            abductPrey.agent.abductPull = 0;
+            playSfx("laser", { volume: 0.35, minGap: 80, maxMs: 200 }) || playLaserSynth();
+            beep(660, 0.06, "sine", 0.04);
           }
         } else if (shootPrey && shootPrey.dist < 480) {
           const desired = Math.atan2(shootPrey.agent.y - a.y, shootPrey.agent.x - a.x);
@@ -4390,23 +4454,121 @@
     const bob = Math.sin(a.bob || 0) * 3;
     f.save();
     f.translate(a.x, a.y + bob);
-    // abduction beam
-    if (a.beamT > 0 && a.abductTarget) {
+
+    // ── Triangular tractor beam (world-relative to UFO) ──
+    if (a.beamT > 0 && a.abductTarget && agents.indexOf(a.abductTarget) >= 0) {
       const t = a.abductTarget;
+      const dur = a.abductDur || 180;
+      const progress = Math.min(1, a.beamT / dur);
+      const pulse = 0.55 + 0.45 * Math.sin(a.beamT * 0.25);
+      // target in UFO-local space
       const bx = t.x - a.x;
       const by = t.y - (a.y + bob);
-      const g = f.createLinearGradient(0, 8, bx, by);
-      g.addColorStop(0, "rgba(120,255,180,0.55)");
-      g.addColorStop(1, "rgba(80,255,160,0.05)");
-      f.fillStyle = g;
+      const dist = Math.hypot(bx, by) || 1;
+      // classic UFO triangle: apex under saucer, wide base at victim
+      const tipHalf = 6 + progress * 4;
+      const baseHalf = 22 + 36 * (1 - progress * 0.55);
+
+      // outer glow triangle
+      f.save();
+      f.globalAlpha = 0.35 + 0.25 * pulse;
+      f.fillStyle = "rgba(80,255,180,0.35)";
+      f.shadowColor = "#0f8";
+      f.shadowBlur = 22;
       f.beginPath();
-      f.moveTo(-10, 10);
-      f.lineTo(10, 10);
-      f.lineTo(bx + 14, by);
-      f.lineTo(bx - 14, by);
+      f.moveTo(-tipHalf - 4, 12);
+      f.lineTo(tipHalf + 4, 12);
+      f.lineTo(bx + baseHalf + 8, by);
+      f.lineTo(bx - baseHalf - 8, by);
       f.closePath();
       f.fill();
+      f.shadowBlur = 0;
+      f.globalAlpha = 1;
+
+      // main triangular ray
+      const g = f.createLinearGradient(0, 10, bx, by);
+      g.addColorStop(0, "rgba(180,255,220," + (0.75 * pulse) + ")");
+      g.addColorStop(0.35, "rgba(80,255,160," + (0.45 * pulse) + ")");
+      g.addColorStop(1, "rgba(40,255,140," + (0.2 + 0.25 * (1 - progress)) + ")");
+      f.fillStyle = g;
+      f.beginPath();
+      f.moveTo(-tipHalf, 11);
+      f.lineTo(tipHalf, 11);
+      f.lineTo(bx + baseHalf, by);
+      f.lineTo(bx - baseHalf, by);
+      f.closePath();
+      f.fill();
+
+      // bright edge lines of the triangle
+      f.strokeStyle = "rgba(200,255,230," + (0.7 + 0.3 * pulse) + ")";
+      f.lineWidth = 1.8;
+      f.beginPath();
+      f.moveTo(-tipHalf, 11);
+      f.lineTo(bx - baseHalf, by);
+      f.moveTo(tipHalf, 11);
+      f.lineTo(bx + baseHalf, by);
+      f.stroke();
+
+      // apex point under saucer (true triangle tip look)
+      f.fillStyle = "rgba(220,255,240," + (0.85 * pulse) + ")";
+      f.beginPath();
+      f.moveTo(0, 6);
+      f.lineTo(-tipHalf, 14);
+      f.lineTo(tipHalf, 14);
+      f.closePath();
+      f.fill();
+
+      // animated energy stripes (flow toward ship) + particles up the ray
+      const steps = 12;
+      for (let i = 1; i < steps; i++) {
+        const u = i / steps;
+        // flow from base → tip over time
+        const wave = (1 - progress + a.beamT * 0.035 + u) % 1;
+        const px = bx * u;
+        const py = 11 + (by - 11) * u;
+        const half = tipHalf + (baseHalf - tipHalf) * u;
+        f.strokeStyle = "rgba(255,255,255," + (0.12 + 0.4 * Math.sin(wave * Math.PI * 2)) + ")";
+        f.lineWidth = 1.2;
+        f.beginPath();
+        f.moveTo(px - half * 0.72, py);
+        f.lineTo(px + half * 0.72, py);
+        f.stroke();
+      }
+      // rising spark motes along the triangle
+      for (let i = 0; i < 8; i++) {
+        const u = ((a.beamT * 0.012 + i * 0.13) % 1);
+        // travel base → ship (invert so they go up the ray)
+        const t = 1 - u;
+        const px = bx * t + Math.sin(a.beamT * 0.2 + i) * 3 * (1 - t);
+        const py = 11 + (by - 11) * t;
+        const r = 1.2 + (1 - t) * 2.2;
+        f.fillStyle = "rgba(200,255,230," + (0.35 + 0.55 * u) + ")";
+        f.beginPath();
+        f.arc(px, py, r, 0, Math.PI * 2);
+        f.fill();
+      }
+
+      // capture ring at victim (wide base of triangle)
+      f.strokeStyle = "rgba(120,255,200," + (0.5 + 0.4 * pulse) + ")";
+      f.lineWidth = 2;
+      f.beginPath();
+      f.arc(bx, by, 12 + Math.sin(a.beamT * 0.2) * 4, 0, Math.PI * 2);
+      f.stroke();
+      f.strokeStyle = "rgba(200,255,230," + 0.35 * pulse + ")";
+      f.beginPath();
+      f.arc(bx, by, 20 + progress * 8, 0, Math.PI * 2);
+      f.stroke();
+
+      // 3-second progress timer ring at victim
+      f.strokeStyle = "rgba(100,255,180,0.75)";
+      f.lineWidth = 3;
+      f.beginPath();
+      f.arc(bx, by, 28, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+      f.stroke();
+
+      f.restore();
     }
+
     f.rotate(a.angle * 0.15);
     f.scale(s, s);
     // shadow
@@ -4749,6 +4911,21 @@
     drawGraves(fxCtx);
 
     for (const a of agents) {
+      // shrink + green tint while triangular tractor pulls them in (3s)
+      const pull = a.abductPull || 0;
+      if (pull > 0 && a.kind !== "ufo") {
+        fxCtx.save();
+        const sc = 1 - pull * 0.72;
+        fxCtx.translate(a.x, a.y);
+        fxCtx.scale(sc, sc);
+        fxCtx.translate(-a.x, -a.y);
+        fxCtx.globalAlpha = 1 - pull * 0.35;
+        // soft green wash under victim
+        fxCtx.fillStyle = "rgba(80,255,160," + (0.12 + pull * 0.28) + ")";
+        fxCtx.beginPath();
+        fxCtx.arc(a.x, a.y, 18 + pull * 10, 0, Math.PI * 2);
+        fxCtx.fill();
+      }
       if (a.kind === "swarm") drawDetailedAlien(fxCtx, a);
       else if (a.kind === "worm") drawDetailedWorm(fxCtx, a);
       else if (a.kind === "optimus") drawDetailedOptimus(fxCtx, a);
@@ -4762,6 +4939,9 @@
       else if (a.kind === "demon") drawDetailedDemon(fxCtx, a);
       else drawDetailedAnt(fxCtx, a);
       drawAgentStatus(fxCtx, a);
+      if (pull > 0 && a.kind !== "ufo") {
+        fxCtx.restore();
+      }
     }
 
     drawDeaths(fxCtx);
