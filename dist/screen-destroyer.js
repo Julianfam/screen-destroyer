@@ -50,7 +50,7 @@
     { id: "ufo",       name: "Alien Disc",  icon: "🛸",  hotkey: "d", hint: "Triangular tractor beam — 3s abduct" },
     { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "Fire dragon — attacks all · fireproof" },
     { id: "anteater",  name: "Anteater",    icon: "🦡",  hotkey: "s", hint: "Oso hormiguero — eats ants & worms" },
-    { id: "jesus",     name: "Jesus",       icon: "✝️",  hotkey: "j", hint: "Revives fallen · converts demons" },
+    { id: "jesus",     name: "Jesus",       icon: "✝️",  hotkey: "j", hint: "One revive every 3s · converts demons" },
     { id: "demon",     name: "Demon",       icon: "😈",  hotkey: "m", hint: "Tank hellfire — fire immune · high HP · blind to Jesus" },
     { id: "ironman",   name: "Iron Man",    icon: "🦾",  hotkey: "k", hint: "Follows mouse · repulsors · ally of Humvees" },
   ];
@@ -1183,6 +1183,8 @@
         halo: 0,
         raiseHand: 0,
         convertT: 0,
+        // one soul at a time — 3s channel (~180 frames @60fps)
+        reviveLockFrames: 180,
       };
     } else if (k === "demon") {
       // Tank of hell — massive HP, fire immune, resists bullets
@@ -1620,6 +1622,8 @@
       a.age++;
       a.bob += 0.08;
       a.legPhase += a.state === "walk" || a.state === "hunt" ? 0.18 : 0.04;
+      // recently-revived grace (no grave if they die during this window)
+      if (a.reviveGrace > 0) a.reviveGrace--;
 
       if (a.hurtFlash) a.hurtFlash--;
 
@@ -1684,26 +1688,40 @@
         }
       }
 
-      // ── Jesus: revives fallen one-by-one · converts demons to swordmen ──
+      // ── Jesus: ONE revive/convert at a time for ~3 seconds (stops revive-kill loops) ──
       if (a.kind === "jesus") {
         a.stepPhase = (a.stepPhase || 0) + 0.12;
         a.aura = (a.aura || 0) + 0.08;
         a.halo = (a.halo || 0) + 0.06;
         a.reviveCd = Math.max(0, (a.reviveCd || 0) - 1);
+        const LOCK = a.reviveLockFrames || 180; // 3s @ 60fps
+        // busy channeling one soul
         if (a.reviveT > 0) {
           a.reviveT--;
           a.raiseHand = 1;
           a.state = a.convertT ? "convert" : "revive";
           if (a.convertT > 0) a.convertT--;
+          // stay still while blessing — no multi-target
           clampAgentBounds(a, w, h);
           continue;
         }
         a.raiseHand = 0;
         a.convertT = 0;
 
-        // Priority: convert demons (Jesus is invisible to them — walks up and redeems)
-        const demon = findNearestAgent(a, (p) => p.kind === "demon");
-        if (demon && a.reviveCd <= 0) {
+        // cooldown: cannot start another until full 3s window elapsed
+        if (a.reviveCd > 0) {
+          a.state = "walk";
+          if (Math.random() < 0.01) a.turn = (Math.random() - 0.5) * 0.04;
+          a.angle += a.turn || 0;
+          a.x += Math.cos(a.angle) * a.speed * 0.35;
+          a.y += Math.sin(a.angle) * a.speed * 0.35;
+          clampAgentBounds(a, w, h);
+          continue;
+        }
+
+        // Priority: convert one demon (invisible to them)
+        const demon = findNearestAgent(a, (p) => p.kind === "demon" && !p.convertLock);
+        if (demon) {
           const desired = Math.atan2(demon.agent.y - a.y, demon.agent.x - a.x);
           a.angle = lerpAngle(a.angle, desired, 0.16);
           a.state = "hunt";
@@ -1712,9 +1730,9 @@
             a.y += Math.sin(a.angle) * a.speed * 1.15;
           } else {
             startConvertDemonEffect(demon.agent, a);
-            a.reviveT = 72;
-            a.convertT = 72;
-            a.reviveCd = 12;
+            a.reviveT = LOCK;
+            a.convertT = LOCK;
+            a.reviveCd = LOCK; // next soul only after this 3s finishes
             a.raiseHand = 1;
             beep(784, 0.1, "sine", 0.06);
           }
@@ -1723,7 +1741,7 @@
         }
 
         const next = findNearestGrave(a.x, a.y);
-        if (next && a.reviveCd <= 0) {
+        if (next) {
           const desired = Math.atan2(next.grave.y - a.y, next.grave.x - a.x);
           a.angle = lerpAngle(a.angle, desired, 0.15);
           a.state = "hunt";
@@ -1733,9 +1751,9 @@
           } else {
             const g = graves.splice(next.index, 1)[0];
             if (g) {
-              startReviveEffect(g, a);
-              a.reviveT = 78;
-              a.reviveCd = 10;
+              startReviveEffect(g, a, LOCK);
+              a.reviveT = LOCK;
+              a.reviveCd = LOCK; // only one every 3 seconds
               a.raiseHand = 1;
               beep(660, 0.08, "sine", 0.05);
             }
@@ -2682,7 +2700,10 @@
 
   function recordGrave(a) {
     if (!a || !a.kind) return;
-    // soldiers expire, no need to fill graves with them forever — still reviveable once
+    // recently revived souls don't leave a grave if they die again immediately
+    // (breaks Jesus revive ↔ kill loops)
+    if ((a.reviveGrace || 0) > 0) return;
+    if (a.kind === "jesus") return; // Jesus doesn't leave a grave for self-loops
     graves.push({
       kind: a.kind,
       x: a.x,
@@ -2691,7 +2712,7 @@
       scale: a.scale || 1,
       t: 0,
     });
-    if (graves.length > 120) graves.shift();
+    if (graves.length > 40) graves.shift(); // smaller pool — less chain revive spam
   }
 
   function findNearestGrave(fromX, fromY) {
@@ -2731,11 +2752,12 @@
     } catch (_) {}
   }
 
-  /** Jesus converts a demon into a swordman with a holy purge animation */
+  /** Jesus converts a demon into a swordman with a holy purge animation (~3s) */
   function startConvertDemonEffect(demon, jesus) {
     if (!demon || demon.kind !== "demon") return;
     const dx = demon.x;
     const dy = demon.y;
+    const LOCK = 180;
     const particles = [];
     for (let i = 0; i < 36; i++) {
       const ang = (i / 36) * Math.PI * 2;
@@ -2744,18 +2766,19 @@
         y: dy,
         vx: Math.cos(ang) * (1.5 + Math.random() * 3),
         vy: Math.sin(ang) * (1.5 + Math.random() * 3) - 1,
-        life: 35 + Math.random() * 25,
-        maxLife: 45,
+        life: 50 + Math.random() * 40,
+        maxLife: 60,
         r: 1.5 + Math.random() * 3,
         gold: Math.random() > 0.4,
       });
     }
-    // freeze demon in place during convert
-    demon.freezeTimer = 80;
+    // freeze demon in place during full 3s convert
+    demon.freezeTimer = LOCK + 10;
     demon.convertLock = true;
+    const spawnAt = 100;
     const conv = {
       t: 0,
-      maxT: 70,
+      maxT: LOCK,
       particles: particles,
       demonRef: demon,
       update: function (e) {
@@ -2779,8 +2802,8 @@
           p.life--;
           if (p.life <= 0) e.particles.splice(i, 1);
         }
-        // purge: remove demon, spawn swordman
-        if (e.t === 42) {
+        // purge: remove demon, spawn swordman (mid-late in 3s channel)
+        if (e.t === spawnAt) {
           const idx = agents.indexOf(e.demonRef);
           if (idx >= 0) {
             // no grave for redeemed soul
@@ -2791,6 +2814,7 @@
           if (warr) {
             warr.hurtFlash = 16;
             warr.slashT = 12;
+            warr.reviveGrace = 180; // 3s — no grave if killed right away
           }
           soundHoly();
           beep(880, 0.12, "sine", 0.06);
@@ -2815,7 +2839,8 @@
         f.stroke();
 
         // cage of light around demon
-        const cageA = e.t < 42 ? e.t / 42 : Math.max(0, 1 - (e.t - 42) / 28);
+        const cageA =
+          e.t < spawnAt ? e.t / spawnAt : Math.max(0, 1 - (e.t - spawnAt) / (e.maxT - spawnAt + 1));
         f.strokeStyle = "rgba(255,220,100," + 0.7 * cageA + ")";
         f.lineWidth = 2;
         for (let i = 0; i < 6; i++) {
@@ -2826,7 +2851,7 @@
         }
 
         // red→gold color shift orb
-        const t = Math.min(1, e.t / 42);
+        const t = Math.min(1, e.t / spawnAt);
         const r = Math.floor(180 * (1 - t) + 255 * t);
         const g = Math.floor(30 * (1 - t) + 220 * t);
         const b = Math.floor(30 * (1 - t) + 80 * t);
@@ -2845,6 +2870,13 @@
         f.lineTo(dx + 14, dy - 10);
         f.stroke();
 
+        // 3s progress ring
+        f.strokeStyle = "rgba(255,230,120,0.75)";
+        f.lineWidth = 3;
+        f.beginPath();
+        f.arc(dx, dy, 32, -Math.PI / 2, -Math.PI / 2 + (e.t / e.maxT) * Math.PI * 2);
+        f.stroke();
+
         // horn-break particles
         for (let i = 0; i < e.particles.length; i++) {
           const p = e.particles[i];
@@ -2858,8 +2890,8 @@
         }
 
         // flash at conversion
-        if (e.t >= 38 && e.t <= 48) {
-          const fl = 1 - Math.abs(e.t - 43) / 5;
+        if (e.t >= spawnAt - 4 && e.t <= spawnAt + 8) {
+          const fl = 1 - Math.abs(e.t - spawnAt) / 8;
           f.fillStyle = "rgba(255,255,230," + 0.55 * fl + ")";
           f.beginPath();
           f.arc(dx, dy - 6, 40 + fl * 55, 0, Math.PI * 2);
@@ -2874,7 +2906,9 @@
     effects.push(conv);
   }
 
-  function startReviveEffect(grave, jesus) {
+  function startReviveEffect(grave, jesus, lockFrames) {
+    const LOCK = lockFrames || 180;
+    const spawnAt = Math.floor(LOCK * 0.55);
     const particles = [];
     for (let i = 0; i < 28; i++) {
       const ang = (i / 28) * Math.PI * 2;
@@ -2883,8 +2917,8 @@
         y: grave.y,
         vx: Math.cos(ang) * (1 + Math.random() * 2.5),
         vy: Math.sin(ang) * (1 + Math.random() * 2.5) - 1.5,
-        life: 40 + Math.random() * 30,
-        maxLife: 50,
+        life: 50 + Math.random() * 40,
+        maxLife: 60,
         r: 1.5 + Math.random() * 3,
       });
     }
@@ -2896,7 +2930,7 @@
     const gAng = grave.angle || 0;
     const rev = {
       t: 0,
-      maxT: 78,
+      maxT: LOCK,
       particles: particles,
       update: function (e) {
         e.t++;
@@ -2913,8 +2947,8 @@
           p.life--;
           if (p.life <= 0) e.particles.splice(i, 1);
         }
-        // spawn mid-animation at peak of light
-        if (e.t === 48) {
+        // spawn mid-channel (~1.6s into 3s blessing)
+        if (e.t === spawnAt) {
           spawnAnt(gx, gy, kind);
           const born = agents[agents.length - 1];
           if (born) {
@@ -2922,6 +2956,8 @@
             born.angle = gAng;
             born.freezeTimer = 0;
             born.burnTimer = 0;
+            // no grave if they die again within 3s — stops revive-kill loops
+            born.reviveGrace = 180;
           }
           soundHoly();
           paintSoft(gx, gy, 18, 0.15);
@@ -2937,19 +2973,23 @@
         const handX = sjx + Math.cos(angTo) * 18;
         const handY = sjy + Math.sin(angTo) * 18 - 10;
         f.save();
+        const progress = e.t / e.maxT;
         f.strokeStyle =
-          "rgba(255,230,120," + (0.4 + 0.4 * pulse) * Math.max(0.2, 1 - e.t / 90) + ")";
+          "rgba(255,230,120," + (0.45 + 0.4 * pulse) * Math.max(0.25, 1 - progress * 0.5) + ")";
         f.lineWidth = 2.5 + pulse * 3;
         f.shadowColor = "#ffd700";
         f.shadowBlur = 18;
         f.beginPath();
         f.moveTo(handX, handY);
-        f.lineTo(gx, gy - 10 - e.t * 0.35);
+        f.lineTo(gx, gy - 10 - e.t * 0.18);
         f.stroke();
 
-        // golden pillar of light
-        const pillarH = 24 + e.t * 2.4;
-        const pillarA = e.t < 48 ? e.t / 48 : Math.max(0, 1 - (e.t - 48) / 30);
+        // golden pillar of light over full 3s
+        const pillarH = 24 + Math.min(120, e.t * 1.1);
+        const pillarA =
+          e.t < spawnAt
+            ? e.t / spawnAt
+            : Math.max(0.15, 1 - (e.t - spawnAt) / (e.maxT - spawnAt + 1));
         const pg = f.createLinearGradient(gx, gy - pillarH, gx, gy + 10);
         pg.addColorStop(0, "rgba(255,255,220,0)");
         pg.addColorStop(0.35, "rgba(255,240,160," + 0.65 * pillarA + ")");
@@ -2974,9 +3014,16 @@
         f.lineTo(gx + 14, gy - pillarH * 0.48);
         f.stroke();
 
-        // rising silhouette
-        if (e.t < 52) {
-          const rise = e.t * 0.95;
+        // 3s progress ring — only one soul at a time
+        f.strokeStyle = "rgba(255,230,120,0.8)";
+        f.lineWidth = 3;
+        f.beginPath();
+        f.arc(gx, gy, 30, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+        f.stroke();
+
+        // rising silhouette until spawn
+        if (e.t < spawnAt) {
+          const rise = e.t * 0.55;
           f.globalAlpha = 0.4 * pillarA;
           f.fillStyle = "#ffe680";
           f.beginPath();
@@ -2992,11 +3039,11 @@
         f.strokeStyle = "rgba(255,220,100," + 0.55 * pillarA + ")";
         f.lineWidth = 2;
         f.beginPath();
-        f.arc(gx, gy, 12 + e.t * 0.7, 0, Math.PI * 2);
+        f.arc(gx, gy, 12 + e.t * 0.35, 0, Math.PI * 2);
         f.stroke();
         f.strokeStyle = "rgba(255,255,200," + 0.25 * pillarA + ")";
         f.beginPath();
-        f.arc(gx, gy, 22 + e.t * 0.9, 0, Math.PI * 2);
+        f.arc(gx, gy, 22 + e.t * 0.45, 0, Math.PI * 2);
         f.stroke();
 
         for (let i = 0; i < e.particles.length; i++) {
@@ -3008,8 +3055,8 @@
           f.fill();
         }
 
-        if (e.t >= 44 && e.t <= 56) {
-          const fl = 1 - Math.abs(e.t - 50) / 6;
+        if (e.t >= spawnAt - 4 && e.t <= spawnAt + 10) {
+          const fl = 1 - Math.abs(e.t - spawnAt) / 10;
           f.fillStyle = "rgba(255,255,230," + 0.5 * fl + ")";
           f.beginPath();
           f.arc(gx, gy - 14, 35 + fl * 50, 0, Math.PI * 2);
