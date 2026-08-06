@@ -6,8 +6,22 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.6.1";
+  const VERSION = "1.6.2";
   const Z = 2147483000;
+
+  // ─── Background scenarios (10 scenic stages) ─────────────────────
+  const BACKGROUNDS = [
+    { id: "city", name: "Night City", icon: "🌃" },
+    { id: "space", name: "Deep Space", icon: "🌌" },
+    { id: "desert", name: "Desert Dunes", icon: "🏜️" },
+    { id: "jungle", name: "Jungle", icon: "🌴" },
+    { id: "ocean", name: "Ocean Bay", icon: "🌊" },
+    { id: "volcano", name: "Volcano", icon: "🌋" },
+    { id: "arctic", name: "Arctic", icon: "❄️" },
+    { id: "neon", name: "Neon Grid", icon: "💜" },
+    { id: "meadow", name: "Meadow", icon: "🌸" },
+    { id: "mars", name: "Mars Base", icon: "🔴" },
+  ];
 
   // ─── Tools (full arsenal) ─────────────────────────────────────────
   const TOOLS = [
@@ -64,11 +78,15 @@
   let ctx = null;
   let fxCanvas = null;
   let fxCtx = null;
+  let bgCanvas = null;
+  let bgCtx = null;
   let ui = null;
   let running = false;
   let tool = "eraser";
   let stampIdx = 0;
   let brush = 28;
+  let bgIndex = 0;
+  let bgPanelOpen = false;
   let pointerDown = false;
   let lastX = 0;
   let lastY = 0;
@@ -105,6 +123,7 @@
   const API = {
     version: VERSION,
     tools: TOOLS.map((t) => ({ id: t.id, name: t.name, icon: t.icon, hotkey: t.hotkey })),
+    backgrounds: BACKGROUNDS.map((b) => ({ id: b.id, name: b.name, icon: b.icon })),
     launch(opts) {
       options = Object.assign(
         {
@@ -115,11 +134,34 @@
           onVictory: null,
           onExit: null,
           zIndex: Z,
+          background: null, // id or index 0-9
         },
         opts || {}
       );
       if (running) return API;
+      // resolve starting background
+      if (options.background != null) {
+        if (typeof options.background === "number") {
+          bgIndex = Math.max(0, Math.min(BACKGROUNDS.length - 1, options.background | 0));
+        } else {
+          const i = BACKGROUNDS.findIndex((b) => b.id === options.background);
+          if (i >= 0) bgIndex = i;
+        }
+      } else {
+        bgIndex = Math.floor(Math.random() * BACKGROUNDS.length);
+      }
       boot();
+      return API;
+    },
+    setBackground(idOrIndex) {
+      if (typeof idOrIndex === "number") {
+        bgIndex = Math.max(0, Math.min(BACKGROUNDS.length - 1, idOrIndex | 0));
+      } else {
+        const i = BACKGROUNDS.findIndex((b) => b.id === idOrIndex);
+        if (i >= 0) bgIndex = i;
+      }
+      paintBackground();
+      refreshBgPicker();
       return API;
     },
     exit() {
@@ -193,6 +235,11 @@
       (options.zIndex || Z) +
       ";pointer-events:auto;font-family:system-ui,Segoe UI,sans-serif;";
 
+    bgCanvas = document.createElement("canvas");
+    bgCanvas.className = "sd-bg";
+    bgCanvas.setAttribute("aria-hidden", "true");
+    bgCtx = bgCanvas.getContext("2d");
+
     canvas = document.createElement("canvas");
     canvas.className = "sd-canvas";
     ctx = canvas.getContext("2d", { willReadFrequently: false });
@@ -202,12 +249,14 @@
     fxCtx = fxCanvas.getContext("2d");
 
     ui = buildUI();
+    root.appendChild(bgCanvas);
     root.appendChild(canvas);
     root.appendChild(fxCanvas);
     root.appendChild(ui);
     document.body.appendChild(root);
 
     resize();
+    paintBackground();
     window.addEventListener("resize", onResize);
     window.addEventListener("keydown", onKey, true);
 
@@ -220,6 +269,7 @@
     canvas.style.touchAction = "none";
 
     refreshToolbar();
+    refreshBgPicker();
     updateProgressUI();
     loop(performance.now());
     beep(220, 0.05, "square", 0.03);
@@ -233,7 +283,7 @@
     window.removeEventListener("resize", onResize);
     window.removeEventListener("keydown", onKey, true);
     if (root && root.parentNode) root.parentNode.removeChild(root);
-    root = canvas = ctx = fxCanvas = fxCtx = ui = null;
+    root = canvas = ctx = fxCanvas = fxCtx = bgCanvas = bgCtx = ui = null;
     agents = [];
     effects = [];
     fires = [];
@@ -271,7 +321,8 @@
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = window.innerWidth;
     const h = window.innerHeight;
-    for (const c of [canvas, fxCanvas]) {
+    for (const c of [canvas, fxCanvas, bgCanvas]) {
+      if (!c) continue;
       c.width = Math.floor(w * dpr);
       c.height = Math.floor(h * dpr);
       c.style.width = w + "px";
@@ -279,6 +330,454 @@
       c.getContext("2d").setTransform(dpr, 0, 0, dpr, 0, 0);
     }
     initCoverage(w, h);
+    paintBackground();
+  }
+
+  // ─── Scenic background painters ───────────────────────────────────
+  function paintBackground() {
+    if (!bgCtx || !bgCanvas) return;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    bgCtx.clearRect(0, 0, w, h);
+    const id = (BACKGROUNDS[bgIndex] || BACKGROUNDS[0]).id;
+    const drawers = {
+      city: drawBgCity,
+      space: drawBgSpace,
+      desert: drawBgDesert,
+      jungle: drawBgJungle,
+      ocean: drawBgOcean,
+      volcano: drawBgVolcano,
+      arctic: drawBgArctic,
+      neon: drawBgNeon,
+      meadow: drawBgMeadow,
+      mars: drawBgMars,
+    };
+    (drawers[id] || drawBgCity)(bgCtx, w, h);
+  }
+
+  function drawBgCity(c, w, h) {
+    const sky = c.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, "#0a0e28");
+    sky.addColorStop(0.45, "#1a1840");
+    sky.addColorStop(1, "#2a1830");
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, h);
+    // moon
+    c.fillStyle = "rgba(255,255,220,0.9)";
+    c.beginPath();
+    c.arc(w * 0.82, h * 0.14, Math.min(w, h) * 0.06, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = "rgba(20,20,40,0.5)";
+    c.beginPath();
+    c.arc(w * 0.84, h * 0.13, Math.min(w, h) * 0.05, 0, Math.PI * 2);
+    c.fill();
+    // stars
+    c.fillStyle = "#fff";
+    for (let i = 0; i < 80; i++) {
+      c.globalAlpha = 0.3 + Math.random() * 0.7;
+      c.fillRect((i * 97) % w, (i * 53) % (h * 0.5), 1.5, 1.5);
+    }
+    c.globalAlpha = 1;
+    // skyline
+    const ground = h * 0.72;
+    for (let i = 0; i < 28; i++) {
+      const bw = 30 + ((i * 17) % 50);
+      const bh = 60 + ((i * 41) % 180);
+      const x = (i / 28) * w - 10;
+      c.fillStyle = i % 3 === 0 ? "#12182a" : "#0e1424";
+      c.fillRect(x, ground - bh, bw, bh + h * 0.3);
+      // windows
+      for (let wy = ground - bh + 8; wy < ground - 10; wy += 12) {
+        for (let wx = x + 4; wx < x + bw - 4; wx += 10) {
+          if (Math.random() > 0.35) {
+            c.fillStyle = Math.random() > 0.7 ? "#ffd080" : "#6af";
+            c.globalAlpha = 0.5 + Math.random() * 0.5;
+            c.fillRect(wx, wy, 5, 6);
+          }
+        }
+      }
+      c.globalAlpha = 1;
+    }
+    c.fillStyle = "#0a0c14";
+    c.fillRect(0, ground, w, h - ground);
+  }
+
+  function drawBgSpace(c, w, h) {
+    const sky = c.createRadialGradient(w * 0.4, h * 0.4, 0, w * 0.5, h * 0.5, Math.max(w, h));
+    sky.addColorStop(0, "#1a0a40");
+    sky.addColorStop(0.4, "#080418");
+    sky.addColorStop(1, "#020108");
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, h);
+    // nebula
+    for (let i = 0; i < 5; i++) {
+      const g = c.createRadialGradient(
+        w * (0.2 + i * 0.15),
+        h * (0.3 + (i % 3) * 0.15),
+        0,
+        w * (0.2 + i * 0.15),
+        h * (0.3 + (i % 3) * 0.15),
+        120 + i * 40
+      );
+      g.addColorStop(0, i % 2 ? "rgba(120,40,200,0.25)" : "rgba(40,80,200,0.2)");
+      g.addColorStop(1, "rgba(0,0,0,0)");
+      c.fillStyle = g;
+      c.fillRect(0, 0, w, h);
+    }
+    for (let i = 0; i < 200; i++) {
+      c.fillStyle = "#fff";
+      c.globalAlpha = 0.2 + Math.random() * 0.8;
+      const r = Math.random() > 0.95 ? 2.2 : 1;
+      c.beginPath();
+      c.arc((i * 137.5) % w, (i * 89.3) % h, r, 0, Math.PI * 2);
+      c.fill();
+    }
+    c.globalAlpha = 1;
+    // planet
+    const px = w * 0.75;
+    const py = h * 0.65;
+    const pr = Math.min(w, h) * 0.14;
+    const pg = c.createRadialGradient(px - pr * 0.3, py - pr * 0.3, pr * 0.1, px, py, pr);
+    pg.addColorStop(0, "#6ab0ff");
+    pg.addColorStop(0.5, "#3060c0");
+    pg.addColorStop(1, "#102040");
+    c.fillStyle = pg;
+    c.beginPath();
+    c.arc(px, py, pr, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = "rgba(200,220,255,0.25)";
+    c.lineWidth = 8;
+    c.beginPath();
+    c.ellipse(px, py, pr * 1.5, pr * 0.35, -0.3, 0, Math.PI * 2);
+    c.stroke();
+  }
+
+  function drawBgDesert(c, w, h) {
+    const sky = c.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, "#87b8e8");
+    sky.addColorStop(0.5, "#f0c080");
+    sky.addColorStop(1, "#e8a050");
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, h);
+    // sun
+    const sg = c.createRadialGradient(w * 0.75, h * 0.22, 0, w * 0.75, h * 0.22, 80);
+    sg.addColorStop(0, "#fff8c0");
+    sg.addColorStop(0.4, "#ffc040");
+    sg.addColorStop(1, "rgba(255,160,40,0)");
+    c.fillStyle = sg;
+    c.beginPath();
+    c.arc(w * 0.75, h * 0.22, 80, 0, Math.PI * 2);
+    c.fill();
+    // dunes
+    const dunes = [
+      ["#d4a060", h * 0.55],
+      ["#c88840", h * 0.68],
+      ["#b87030", h * 0.82],
+    ];
+    dunes.forEach(([col, y0], di) => {
+      c.fillStyle = col;
+      c.beginPath();
+      c.moveTo(0, h);
+      c.lineTo(0, y0);
+      for (let x = 0; x <= w; x += 40) {
+        const y = y0 + Math.sin(x * 0.01 + di) * 28 + Math.sin(x * 0.004 + di * 2) * 18;
+        c.lineTo(x, y);
+      }
+      c.lineTo(w, h);
+      c.fill();
+    });
+  }
+
+  function drawBgJungle(c, w, h) {
+    const sky = c.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, "#4a80a0");
+    sky.addColorStop(0.4, "#3a7040");
+    sky.addColorStop(1, "#1a3018");
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, h);
+    // canopy blobs
+    for (let i = 0; i < 40; i++) {
+      const x = (i * 73) % w;
+      const y = ((i * 41) % (h * 0.55));
+      const r = 40 + (i % 7) * 12;
+      c.fillStyle = i % 2 ? "rgba(20,80,30,0.7)" : "rgba(30,100,40,0.55)";
+      c.beginPath();
+      c.arc(x, y, r, 0, Math.PI * 2);
+      c.fill();
+    }
+    // trunks
+    for (let i = 0; i < 12; i++) {
+      const x = (i + 0.5) * (w / 12);
+      c.fillStyle = "#3a2818";
+      c.fillRect(x - 8, h * 0.35, 16, h * 0.65);
+      c.fillStyle = "rgba(20,90,30,0.85)";
+      c.beginPath();
+      c.arc(x, h * 0.35, 40 + (i % 4) * 10, 0, Math.PI * 2);
+      c.fill();
+    }
+    // ground
+    c.fillStyle = "#2a4018";
+    c.fillRect(0, h * 0.85, w, h * 0.15);
+  }
+
+  function drawBgOcean(c, w, h) {
+    const sky = c.createLinearGradient(0, 0, 0, h * 0.55);
+    sky.addColorStop(0, "#68a8e8");
+    sky.addColorStop(1, "#b8d8f0");
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, h * 0.55);
+    // sun reflection
+    c.fillStyle = "rgba(255,240,180,0.5)";
+    c.beginPath();
+    c.arc(w * 0.7, h * 0.2, 36, 0, Math.PI * 2);
+    c.fill();
+    // water
+    const water = c.createLinearGradient(0, h * 0.5, 0, h);
+    water.addColorStop(0, "#2080c0");
+    water.addColorStop(0.5, "#1060a0");
+    water.addColorStop(1, "#084070");
+    c.fillStyle = water;
+    c.fillRect(0, h * 0.5, w, h * 0.5);
+    // waves
+    c.strokeStyle = "rgba(180,220,255,0.35)";
+    c.lineWidth = 2;
+    for (let i = 0; i < 8; i++) {
+      c.beginPath();
+      const y = h * 0.55 + i * 18;
+      for (let x = 0; x <= w; x += 20) {
+        const yy = y + Math.sin(x * 0.02 + i) * 6;
+        if (x === 0) c.moveTo(x, yy);
+        else c.lineTo(x, yy);
+      }
+      c.stroke();
+    }
+    // island
+    c.fillStyle = "#d8c080";
+    c.beginPath();
+    c.ellipse(w * 0.25, h * 0.52, 70, 18, 0, 0, Math.PI * 2);
+    c.fill();
+    c.fillStyle = "#2a8030";
+    c.beginPath();
+    c.arc(w * 0.25, h * 0.48, 28, Math.PI, 0);
+    c.fill();
+  }
+
+  function drawBgVolcano(c, w, h) {
+    const sky = c.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, "#2a1020");
+    sky.addColorStop(0.4, "#501820");
+    sky.addColorStop(1, "#1a0808");
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, h);
+    // ash particles
+    c.fillStyle = "rgba(200,180,160,0.3)";
+    for (let i = 0; i < 40; i++) {
+      c.fillRect((i * 61) % w, (i * 47) % h, 2, 2);
+    }
+    // mountain
+    c.fillStyle = "#2a2020";
+    c.beginPath();
+    c.moveTo(0, h);
+    c.lineTo(w * 0.35, h * 0.35);
+    c.lineTo(w * 0.5, h * 0.28);
+    c.lineTo(w * 0.65, h * 0.35);
+    c.lineTo(w, h);
+    c.fill();
+    // crater glow
+    const lg = c.createRadialGradient(w * 0.5, h * 0.32, 0, w * 0.5, h * 0.32, 80);
+    lg.addColorStop(0, "rgba(255,200,40,0.9)");
+    lg.addColorStop(0.4, "rgba(255,80,20,0.6)");
+    lg.addColorStop(1, "rgba(100,0,0,0)");
+    c.fillStyle = lg;
+    c.beginPath();
+    c.arc(w * 0.5, h * 0.32, 80, 0, Math.PI * 2);
+    c.fill();
+    // lava river
+    c.strokeStyle = "#ff6020";
+    c.lineWidth = 10;
+    c.lineCap = "round";
+    c.beginPath();
+    c.moveTo(w * 0.5, h * 0.35);
+    c.quadraticCurveTo(w * 0.55, h * 0.55, w * 0.4, h);
+    c.stroke();
+    c.strokeStyle = "#ffc040";
+    c.lineWidth = 4;
+    c.stroke();
+  }
+
+  function drawBgArctic(c, w, h) {
+    const sky = c.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, "#a8c8e8");
+    sky.addColorStop(0.5, "#d0e4f4");
+    sky.addColorStop(1, "#e8f0f8");
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, h);
+    // sun pale
+    c.fillStyle = "rgba(255,255,240,0.7)";
+    c.beginPath();
+    c.arc(w * 0.2, h * 0.2, 40, 0, Math.PI * 2);
+    c.fill();
+    // ice ground
+    c.fillStyle = "#e0eef8";
+    c.fillRect(0, h * 0.55, w, h * 0.45);
+    // icebergs
+    for (let i = 0; i < 6; i++) {
+      const x = (i + 0.5) * (w / 6);
+      const hh = 40 + (i % 3) * 30;
+      c.fillStyle = i % 2 ? "#c8e0f0" : "#b0d0e8";
+      c.beginPath();
+      c.moveTo(x - 40, h * 0.7);
+      c.lineTo(x - 10, h * 0.7 - hh);
+      c.lineTo(x + 30, h * 0.7 - hh * 0.7);
+      c.lineTo(x + 45, h * 0.7);
+      c.fill();
+    }
+    // snowflakes
+    c.fillStyle = "rgba(255,255,255,0.7)";
+    for (let i = 0; i < 50; i++) {
+      c.beginPath();
+      c.arc((i * 83) % w, (i * 59) % h, 1.5, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+
+  function drawBgNeon(c, w, h) {
+    c.fillStyle = "#080414";
+    c.fillRect(0, 0, w, h);
+    // grid floor
+    c.strokeStyle = "rgba(255,40,180,0.45)";
+    c.lineWidth = 1.5;
+    const horizon = h * 0.45;
+    for (let i = 0; i < 20; i++) {
+      const t = i / 20;
+      const y = horizon + Math.pow(t, 1.6) * (h - horizon);
+      c.beginPath();
+      c.moveTo(0, y);
+      c.lineTo(w, y);
+      c.stroke();
+    }
+    for (let i = -20; i <= 20; i++) {
+      c.beginPath();
+      c.moveTo(w / 2 + i * 8, horizon);
+      c.lineTo(w / 2 + i * 80, h);
+      c.stroke();
+    }
+    // sky glow
+    const ng = c.createLinearGradient(0, 0, 0, horizon);
+    ng.addColorStop(0, "#1a0840");
+    ng.addColorStop(1, "#080414");
+    c.fillStyle = ng;
+    c.fillRect(0, 0, w, horizon);
+    // buildings silhouettes with neon
+    for (let i = 0; i < 15; i++) {
+      const x = (i / 15) * w;
+      const bh = 40 + ((i * 37) % 120);
+      c.fillStyle = "#0c0818";
+      c.fillRect(x, horizon - bh, 40, bh);
+      c.strokeStyle = i % 2 ? "#f0c" : "#0ff";
+      c.lineWidth = 2;
+      c.strokeRect(x + 2, horizon - bh + 2, 36, bh - 2);
+    }
+    // sun
+    const sun = c.createRadialGradient(w * 0.5, horizon - 10, 0, w * 0.5, horizon - 10, 60);
+    sun.addColorStop(0, "rgba(255,80,200,0.8)");
+    sun.addColorStop(1, "rgba(80,0,120,0)");
+    c.fillStyle = sun;
+    c.beginPath();
+    c.arc(w * 0.5, horizon - 10, 60, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  function drawBgMeadow(c, w, h) {
+    const sky = c.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, "#78b8f0");
+    sky.addColorStop(0.45, "#b8dcf8");
+    sky.addColorStop(1, "#60a040");
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, h);
+    // sun
+    c.fillStyle = "#ffe060";
+    c.beginPath();
+    c.arc(w * 0.85, h * 0.15, 45, 0, Math.PI * 2);
+    c.fill();
+    // hills
+    c.fillStyle = "#58a038";
+    c.beginPath();
+    c.moveTo(0, h);
+    c.lineTo(0, h * 0.6);
+    for (let x = 0; x <= w; x += 30) {
+      c.lineTo(x, h * 0.55 + Math.sin(x * 0.01) * 25);
+    }
+    c.lineTo(w, h);
+    c.fill();
+    c.fillStyle = "#48b040";
+    c.beginPath();
+    c.moveTo(0, h);
+    c.lineTo(0, h * 0.72);
+    for (let x = 0; x <= w; x += 25) {
+      c.lineTo(x, h * 0.68 + Math.sin(x * 0.015 + 1) * 18);
+    }
+    c.lineTo(w, h);
+    c.fill();
+    // flowers
+    for (let i = 0; i < 60; i++) {
+      const x = (i * 97) % w;
+      const y = h * 0.7 + ((i * 53) % (h * 0.25));
+      c.fillStyle = ["#f46", "#fc0", "#f8f", "#fff"][i % 4];
+      c.beginPath();
+      c.arc(x, y, 3, 0, Math.PI * 2);
+      c.fill();
+    }
+  }
+
+  function drawBgMars(c, w, h) {
+    const sky = c.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, "#1a1020");
+    sky.addColorStop(0.4, "#6a3040");
+    sky.addColorStop(1, "#c06040");
+    c.fillStyle = sky;
+    c.fillRect(0, 0, w, h);
+    // stars
+    c.fillStyle = "#fff";
+    for (let i = 0; i < 40; i++) {
+      c.globalAlpha = 0.4 + Math.random() * 0.5;
+      c.fillRect((i * 79) % w, (i * 37) % (h * 0.4), 1.5, 1.5);
+    }
+    c.globalAlpha = 1;
+    // distant planet
+    c.fillStyle = "rgba(200,200,255,0.5)";
+    c.beginPath();
+    c.arc(w * 0.15, h * 0.18, 22, 0, Math.PI * 2);
+    c.fill();
+    // dunes
+    c.fillStyle = "#a04830";
+    c.beginPath();
+    c.moveTo(0, h);
+    c.lineTo(0, h * 0.55);
+    for (let x = 0; x <= w; x += 40) {
+      c.lineTo(x, h * 0.5 + Math.sin(x * 0.008) * 40);
+    }
+    c.lineTo(w, h);
+    c.fill();
+    c.fillStyle = "#8a3828";
+    c.beginPath();
+    c.moveTo(0, h);
+    c.lineTo(0, h * 0.7);
+    for (let x = 0; x <= w; x += 35) {
+      c.lineTo(x, h * 0.65 + Math.sin(x * 0.012 + 2) * 30);
+    }
+    c.lineTo(w, h);
+    c.fill();
+    // base dome
+    c.fillStyle = "rgba(180,200,220,0.35)";
+    c.beginPath();
+    c.arc(w * 0.55, h * 0.62, 50, Math.PI, 0);
+    c.fill();
+    c.strokeStyle = "rgba(200,220,255,0.6)";
+    c.lineWidth = 2;
+    c.stroke();
+    c.fillStyle = "#4a4a50";
+    c.fillRect(w * 0.55 - 55, h * 0.62, 110, 14);
   }
 
   // ─── Coverage tracking (progress %) ───────────────────────────────
@@ -4312,11 +4811,20 @@
       brush = Math.min(80, brush + 4);
       updateBrushUI();
     }
-    if (k === "c" && (e.ctrlKey || e.metaKey)) {
-      // allow nothing
-    }
-    if (k === "n") {
-      // clear screen fully black cheat? skip
+    // B = open scene picker / cycle background with Shift+B
+    if (k === "b" && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      if (e.shiftKey) {
+        bgIndex = (bgIndex + 1) % BACKGROUNDS.length;
+        paintBackground();
+        refreshBgPicker();
+      } else if (ui) {
+        bgPanelOpen = !bgPanelOpen;
+        const p = ui.querySelector("#sd-bg-panel");
+        if (p) p.hidden = !bgPanelOpen;
+        const btn = ui.querySelector("#sd-bg-toggle");
+        if (btn) btn.classList.toggle("active", bgPanelOpen);
+      }
     }
   }
 
@@ -4354,9 +4862,14 @@
           <div class="sd-progress-bar"><div id="sd-bar" class="sd-progress-fill"></div></div>
         </div>
         <div class="sd-actions">
+          <button type="button" class="sd-btn" id="sd-bg-toggle" title="Background scenes">🖼️ Scene</button>
           <button type="button" class="sd-btn" id="sd-reset" title="Reset">↺ Reset</button>
           <button type="button" class="sd-btn sd-btn-exit" id="sd-exit" title="Exit (Esc)">✕ Exit</button>
         </div>
+      </div>
+      <div class="sd-bg-panel" id="sd-bg-panel" hidden>
+        <div class="sd-bg-title">SCENARIO — pick a background</div>
+        <div class="sd-bg-grid" id="sd-bg-grid"></div>
       </div>
       <div class="sd-toolbar" id="sd-toolbar"></div>
       <div class="sd-hint" id="sd-hint"></div>
@@ -4376,10 +4889,52 @@
         b.addEventListener("click", (ev) => {
           ev.stopPropagation();
           if (tool === "chainsaw" && t.id !== "chainsaw") stopChainsawHum();
+          if (tool === "flame" && t.id !== "flame") stopFlameHum();
+          if (tool === "ice" && t.id !== "ice") stopIceHum();
           tool = t.id;
           refreshToolbar();
         });
         tb.appendChild(b);
+      });
+      // background picker thumbnails
+      const grid = panel.querySelector("#sd-bg-grid");
+      BACKGROUNDS.forEach((bg, i) => {
+        const b = document.createElement("button");
+        b.type = "button";
+        b.className = "sd-bg-card";
+        b.dataset.bg = String(i);
+        b.title = bg.name;
+        const thumb = document.createElement("canvas");
+        thumb.width = 120;
+        thumb.height = 68;
+        thumb.className = "sd-bg-thumb";
+        const tctx = thumb.getContext("2d");
+        // paint mini scene
+        const prev = bgIndex;
+        bgIndex = i;
+        // temporarily use small canvas via drawer scale
+        drawBgThumb(tctx, 120, 68, bg.id);
+        bgIndex = prev;
+        b.appendChild(thumb);
+        const lab = document.createElement("span");
+        lab.className = "sd-bg-label";
+        lab.textContent = bg.icon + " " + bg.name;
+        b.appendChild(lab);
+        b.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          bgIndex = i;
+          paintBackground();
+          refreshBgPicker();
+          beep(440 + i * 40, 0.04, "sine", 0.03);
+        });
+        grid.appendChild(b);
+      });
+      panel.querySelector("#sd-bg-toggle").addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        bgPanelOpen = !bgPanelOpen;
+        const p = panel.querySelector("#sd-bg-panel");
+        if (p) p.hidden = !bgPanelOpen;
+        panel.querySelector("#sd-bg-toggle").classList.toggle("active", bgPanelOpen);
       });
       panel.querySelector("#sd-exit").addEventListener("click", (ev) => {
         ev.stopPropagation();
@@ -4392,10 +4947,39 @@
       // prevent UI clicks from painting
       panel.addEventListener("pointerdown", (ev) => ev.stopPropagation());
       refreshToolbar();
+      refreshBgPicker();
       updateBrushUI();
     });
 
     return panel;
+  }
+
+  function drawBgThumb(c, w, h, id) {
+    const drawers = {
+      city: drawBgCity,
+      space: drawBgSpace,
+      desert: drawBgDesert,
+      jungle: drawBgJungle,
+      ocean: drawBgOcean,
+      volcano: drawBgVolcano,
+      arctic: drawBgArctic,
+      neon: drawBgNeon,
+      meadow: drawBgMeadow,
+      mars: drawBgMars,
+    };
+    (drawers[id] || drawBgCity)(c, w, h);
+  }
+
+  function refreshBgPicker() {
+    if (!ui) return;
+    ui.querySelectorAll(".sd-bg-card").forEach((el) => {
+      el.classList.toggle("active", Number(el.dataset.bg) === bgIndex);
+    });
+    const btn = ui.querySelector("#sd-bg-toggle");
+    if (btn) {
+      const bg = BACKGROUNDS[bgIndex];
+      btn.textContent = (bg ? bg.icon + " " : "🖼️ ") + "Scene";
+    }
   }
 
   function refreshToolbar() {
@@ -5289,18 +5873,60 @@
     const s = document.createElement("style");
     s.id = "sd-styles";
     s.textContent = `
-      #screen-destroyer-root { --sd-bg: rgba(8,10,18,0.92); --sd-accent: #6cf; --sd-danger: #f56; }
+      #screen-destroyer-root { --sd-bg: rgba(8,10,18,0.92); --sd-accent: #6cf; --sd-danger: #f56; background: #000; }
+      #screen-destroyer-root .sd-bg,
       #screen-destroyer-root .sd-canvas,
       #screen-destroyer-root .sd-fx {
         position: absolute; inset: 0; width: 100%; height: 100%;
         display: block; touch-action: none;
       }
-      #screen-destroyer-root .sd-fx { pointer-events: none; }
+      #screen-destroyer-root .sd-bg { z-index: 0; pointer-events: none; }
+      #screen-destroyer-root .sd-canvas { z-index: 1; }
+      #screen-destroyer-root .sd-fx { pointer-events: none; z-index: 2; }
       #screen-destroyer-root .sd-ui {
         position: absolute; left: 0; right: 0; bottom: 0;
         pointer-events: none; color: #e8eef8;
         background: linear-gradient(transparent, rgba(0,0,0,0.75) 30%);
-        padding: 12px 12px 10px; z-index: 2;
+        padding: 12px 12px 10px; z-index: 3;
+      }
+      #screen-destroyer-root .sd-btn.active {
+        border-color: var(--sd-accent); background: rgba(40,80,140,0.85);
+      }
+      #screen-destroyer-root .sd-bg-panel {
+        pointer-events: auto; margin-bottom: 8px;
+        background: rgba(8,12,22,0.92); border: 1px solid rgba(100,180,255,0.25);
+        border-radius: 12px; padding: 10px 10px 8px;
+        max-height: 200px; overflow-y: auto;
+      }
+      #screen-destroyer-root .sd-bg-panel[hidden] { display: none !important; }
+      #screen-destroyer-root .sd-bg-title {
+        font-size: 10px; font-weight: 800; letter-spacing: 0.1em;
+        color: var(--sd-accent); margin-bottom: 8px;
+      }
+      #screen-destroyer-root .sd-bg-grid {
+        display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 6px;
+      }
+      @media (max-width: 700px) {
+        #screen-destroyer-root .sd-bg-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      }
+      #screen-destroyer-root .sd-bg-card {
+        cursor: pointer; border: 2px solid rgba(255,255,255,0.12);
+        background: rgba(0,0,0,0.35); border-radius: 8px; padding: 3px;
+        display: flex; flex-direction: column; gap: 3px; color: #e8eef8;
+        transition: 0.12s ease; min-width: 0;
+      }
+      #screen-destroyer-root .sd-bg-card:hover { border-color: rgba(100,200,255,0.55); }
+      #screen-destroyer-root .sd-bg-card.active {
+        border-color: #6cf; box-shadow: 0 0 0 1px rgba(100,200,255,0.4), 0 0 12px rgba(80,160,255,0.35);
+      }
+      #screen-destroyer-root .sd-bg-thumb {
+        width: 100%; height: auto; border-radius: 5px; display: block;
+        aspect-ratio: 120 / 68; object-fit: cover;
+      }
+      #screen-destroyer-root .sd-bg-label {
+        font-size: 9px; font-weight: 600; text-align: center; opacity: 0.9;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
       }
       #screen-destroyer-root .sd-top {
         display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px;
