@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "1.6.3";
+  const VERSION = "1.6.4";
   const Z = 2147483000;
 
   // ─── Background scenarios (10 scenic stages) ─────────────────────
@@ -50,6 +50,7 @@
     { id: "ufo",       name: "Alien Disc",  icon: "🛸",  hotkey: "d", hint: "Flying saucer — abduct + energy shield" },
     { id: "dragon",    name: "Dragon",      icon: "🐉",  hotkey: "g", hint: "Attacks all with fire breath" },
     { id: "anteater",  name: "Anteater",    icon: "🦡",  hotkey: "s", hint: "Oso hormiguero — eats ants & worms" },
+    { id: "jesus",     name: "Jesus",       icon: "✝️",  hotkey: "j", hint: "Revives the fallen one by one" },
   ];
 
   // Sample files in /Sound (relative to page or options.soundBase)
@@ -95,6 +96,7 @@
   let effects = [];
   let fires = [];
   let deaths = [];
+  let graves = []; // fallen agents Jesus can revive
   let coverage = null;
   let coverW = 0;
   let coverH = 0;
@@ -213,6 +215,7 @@
     effects = [];
     fires = [];
     deaths = [];
+    graves = [];
     glassPanes = [];
     flameJets = [];
     iceJets = [];
@@ -288,6 +291,7 @@
     effects = [];
     fires = [];
     deaths = [];
+    graves = [];
     glassPanes = [];
     flameJets = [];
     iceJets = [];
@@ -1131,6 +1135,22 @@
         snoutT: 0,
         tongueT: 0,
       };
+    } else if (k === "jesus") {
+      base = {
+        speed: 0.85 + Math.random() * 0.1,
+        eatSize: 0,
+        hitR: 16,
+        scale: 1.2,
+        stepPhase: 0,
+        hp: 40,
+        maxHp: 40,
+        damage: 0,
+        reviveCd: 0,
+        reviveT: 0,
+        aura: 0,
+        halo: 0,
+        raiseHand: 0,
+      };
     } else {
       base = {
         speed: 0.28 + Math.random() * 0.22,
@@ -1152,6 +1172,7 @@
       ufo: 1,
       dragon: 1,
       anteater: 1,
+      jesus: 1,
     };
     agents.push({
       kind: k,
@@ -1420,6 +1441,51 @@
         a.angle += (Math.random() - 0.5) * 0.08;
       }
 
+      // ── Jesus: revives fallen one by one with holy animation ──
+      if (a.kind === "jesus") {
+        a.stepPhase = (a.stepPhase || 0) + 0.12;
+        a.aura = (a.aura || 0) + 0.08;
+        a.halo = (a.halo || 0) + 0.06;
+        a.reviveCd = Math.max(0, (a.reviveCd || 0) - 1);
+        if (a.reviveT > 0) {
+          a.reviveT--;
+          a.raiseHand = 1;
+          // hold still while blessing
+          a.state = "revive";
+          clampAgentBounds(a, w, h);
+          continue;
+        }
+        a.raiseHand = 0;
+        const next = findNearestGrave(a.x, a.y);
+        if (next && a.reviveCd <= 0) {
+          const desired = Math.atan2(next.grave.y - a.y, next.grave.x - a.x);
+          a.angle = lerpAngle(a.angle, desired, 0.15);
+          a.state = "hunt";
+          if (next.dist > 42) {
+            a.x += Math.cos(a.angle) * a.speed;
+            a.y += Math.sin(a.angle) * a.speed;
+          } else {
+            // begin resurrection of this one only
+            const g = graves.splice(next.index, 1)[0];
+            if (g) {
+              startReviveEffect(g, a);
+              a.reviveT = 78;
+              a.reviveCd = 10;
+              a.raiseHand = 1;
+              beep(660, 0.08, "sine", 0.05);
+            }
+          }
+        } else {
+          a.state = "walk";
+          if (Math.random() < 0.012) a.turn = (Math.random() - 0.5) * 0.05;
+          a.angle += a.turn || 0;
+          a.x += Math.cos(a.angle) * a.speed * 0.45;
+          a.y += Math.sin(a.angle) * a.speed * 0.45;
+        }
+        clampAgentBounds(a, w, h);
+        continue;
+      }
+
       // ── T-800: weak alone — light damage, short bursts (deploy many) ──
       if (a.kind === "optimus") {
         a.shootCooldown = Math.max(0, (a.shootCooldown || 0) - 1);
@@ -1441,10 +1507,10 @@
             }
           }
         }
-        // ally of anteater — don't hunt it
+        // ally of anteater & Jesus — don't hunt them
         const prey = findNearestAgent(
           a,
-          (p) => p.kind !== "optimus" && p.kind !== "anteater"
+          (p) => p.kind !== "optimus" && p.kind !== "anteater" && p.kind !== "jesus"
         );
         if (prey) {
           const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
@@ -1717,10 +1783,10 @@
         if (a.breathT > 0) a.breathT--;
         a.wingPhase = (a.wingPhase || 0) + 0.2;
         a.stepPhase = a.wingPhase;
-        // ally of anteater
+        // ally of anteater & Jesus
         const prey = findNearestAgent(
           a,
-          (p) => p.kind !== "dragon" && p.kind !== "anteater"
+          (p) => p.kind !== "dragon" && p.kind !== "anteater" && p.kind !== "jesus"
         );
         if (prey) {
           const desired = Math.atan2(prey.agent.y - a.y, prey.agent.x - a.x);
@@ -2117,7 +2183,212 @@
     }
   }
 
+  function recordGrave(a) {
+    if (!a || !a.kind) return;
+    // soldiers expire, no need to fill graves with them forever — still reviveable once
+    graves.push({
+      kind: a.kind,
+      x: a.x,
+      y: a.y,
+      angle: a.angle || 0,
+      scale: a.scale || 1,
+      t: 0,
+    });
+    if (graves.length > 120) graves.shift();
+  }
+
+  function findNearestGrave(fromX, fromY) {
+    let best = null;
+    let bestD = Infinity;
+    let bestI = -1;
+    for (let i = 0; i < graves.length; i++) {
+      const g = graves[i];
+      const d = Math.hypot(g.x - fromX, g.y - fromY);
+      if (d < bestD) {
+        bestD = d;
+        best = g;
+        bestI = i;
+      }
+    }
+    return best ? { grave: best, dist: bestD, index: bestI } : null;
+  }
+
+  function soundHoly() {
+    const ac = ensureAudio();
+    if (!ac) return;
+    try {
+      const t = ac.currentTime;
+      [523, 659, 784, 1046].forEach(function (freq, i) {
+        const o = ac.createOscillator();
+        const g = ac.createGain();
+        o.type = "sine";
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, t + i * 0.07);
+        g.gain.linearRampToValueAtTime(0.07, t + i * 0.07 + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + i * 0.07 + 0.35);
+        o.connect(g);
+        g.connect(ac.destination);
+        o.start(t + i * 0.07);
+        o.stop(t + i * 0.07 + 0.4);
+      });
+    } catch (_) {}
+  }
+
+  function startReviveEffect(grave, jesus) {
+    const particles = [];
+    for (let i = 0; i < 28; i++) {
+      const ang = (i / 28) * Math.PI * 2;
+      particles.push({
+        x: grave.x,
+        y: grave.y,
+        vx: Math.cos(ang) * (1 + Math.random() * 2.5),
+        vy: Math.sin(ang) * (1 + Math.random() * 2.5) - 1.5,
+        life: 40 + Math.random() * 30,
+        maxLife: 50,
+        r: 1.5 + Math.random() * 3,
+      });
+    }
+    const kind = grave.kind;
+    const gx = grave.x;
+    const gy = grave.y;
+    const jx = jesus.x;
+    const jy = jesus.y;
+    const gAng = grave.angle || 0;
+    const rev = {
+      t: 0,
+      maxT: 78,
+      particles: particles,
+      update: function (e) {
+        e.t++;
+        // track Jesus hand position live if still present
+        if (jesus && agents.indexOf(jesus) >= 0) {
+          e.jx = jesus.x;
+          e.jy = jesus.y;
+        }
+        for (let i = e.particles.length - 1; i >= 0; i--) {
+          const p = e.particles[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy -= 0.06;
+          p.life--;
+          if (p.life <= 0) e.particles.splice(i, 1);
+        }
+        // spawn mid-animation at peak of light
+        if (e.t === 48) {
+          spawnAnt(gx, gy, kind);
+          const born = agents[agents.length - 1];
+          if (born) {
+            born.hurtFlash = 14;
+            born.angle = gAng;
+            born.freezeTimer = 0;
+            born.burnTimer = 0;
+          }
+          soundHoly();
+          paintSoft(gx, gy, 18, 0.15);
+        }
+        if (e.t >= e.maxT) e.done = true;
+      },
+      draw: function (f) {
+        const e = rev;
+        const pulse = 0.5 + 0.5 * Math.sin(e.t * 0.25);
+        const sjx = e.jx != null ? e.jx : jx;
+        const sjy = e.jy != null ? e.jy : jy;
+        const angTo = Math.atan2(gy - sjy, gx - sjx);
+        const handX = sjx + Math.cos(angTo) * 18;
+        const handY = sjy + Math.sin(angTo) * 18 - 10;
+        f.save();
+        f.strokeStyle =
+          "rgba(255,230,120," + (0.4 + 0.4 * pulse) * Math.max(0.2, 1 - e.t / 90) + ")";
+        f.lineWidth = 2.5 + pulse * 3;
+        f.shadowColor = "#ffd700";
+        f.shadowBlur = 18;
+        f.beginPath();
+        f.moveTo(handX, handY);
+        f.lineTo(gx, gy - 10 - e.t * 0.35);
+        f.stroke();
+
+        // golden pillar of light
+        const pillarH = 24 + e.t * 2.4;
+        const pillarA = e.t < 48 ? e.t / 48 : Math.max(0, 1 - (e.t - 48) / 30);
+        const pg = f.createLinearGradient(gx, gy - pillarH, gx, gy + 10);
+        pg.addColorStop(0, "rgba(255,255,220,0)");
+        pg.addColorStop(0.35, "rgba(255,240,160," + 0.65 * pillarA + ")");
+        pg.addColorStop(1, "rgba(255,180,40," + 0.3 * pillarA + ")");
+        f.fillStyle = pg;
+        f.beginPath();
+        f.moveTo(gx - 10 - pulse * 5, gy + 8);
+        f.lineTo(gx - 16 - pulse * 7, gy - pillarH);
+        f.lineTo(gx + 16 + pulse * 7, gy - pillarH);
+        f.lineTo(gx + 10 + pulse * 5, gy + 8);
+        f.closePath();
+        f.fill();
+
+        // glowing cross
+        f.strokeStyle = "rgba(255,255,220," + 0.75 * pillarA * pulse + ")";
+        f.lineWidth = 2.5;
+        f.lineCap = "round";
+        f.beginPath();
+        f.moveTo(gx, gy - pillarH * 0.15);
+        f.lineTo(gx, gy - pillarH * 0.9);
+        f.moveTo(gx - 14, gy - pillarH * 0.48);
+        f.lineTo(gx + 14, gy - pillarH * 0.48);
+        f.stroke();
+
+        // rising silhouette
+        if (e.t < 52) {
+          const rise = e.t * 0.95;
+          f.globalAlpha = 0.4 * pillarA;
+          f.fillStyle = "#ffe680";
+          f.beginPath();
+          f.ellipse(gx, gy - 5 - rise, 7, 11, 0, 0, Math.PI * 2);
+          f.fill();
+          f.beginPath();
+          f.arc(gx, gy - 18 - rise, 5, 0, Math.PI * 2);
+          f.fill();
+          f.globalAlpha = 1;
+        }
+
+        // expanding ground rings
+        f.strokeStyle = "rgba(255,220,100," + 0.55 * pillarA + ")";
+        f.lineWidth = 2;
+        f.beginPath();
+        f.arc(gx, gy, 12 + e.t * 0.7, 0, Math.PI * 2);
+        f.stroke();
+        f.strokeStyle = "rgba(255,255,200," + 0.25 * pillarA + ")";
+        f.beginPath();
+        f.arc(gx, gy, 22 + e.t * 0.9, 0, Math.PI * 2);
+        f.stroke();
+
+        for (let i = 0; i < e.particles.length; i++) {
+          const p = e.particles[i];
+          const al = Math.max(0, p.life / p.maxLife);
+          f.fillStyle = "rgba(255,240,160," + al + ")";
+          f.beginPath();
+          f.arc(p.x, p.y, p.r * al, 0, Math.PI * 2);
+          f.fill();
+        }
+
+        if (e.t >= 44 && e.t <= 56) {
+          const fl = 1 - Math.abs(e.t - 50) / 6;
+          f.fillStyle = "rgba(255,255,230," + 0.5 * fl + ")";
+          f.beginPath();
+          f.arc(gx, gy - 14, 35 + fl * 50, 0, Math.PI * 2);
+          f.fill();
+        }
+        f.shadowBlur = 0;
+        f.restore();
+      },
+    };
+    rev.jx = jx;
+    rev.jy = jy;
+    effects.push(rev);
+  }
+
   function spawnDeath(a, cause) {
+    // always record for resurrection (except pure fade soldiers optional)
+    if (cause !== "fade") {
+      recordGrave(a);
+    }
     if (cause === "abduct" || cause === "fade" || cause === "eat") {
       // no gore for beam lift / soldier despawn / anteater gulp
       if (cause === "eat") {
@@ -2960,9 +3231,10 @@
     if (!a) return false;
     // friendly fire rules
     if (p.kind === "alien" && (a.kind === "swarm" || a.kind === "ufo")) return false;
-    if (p.kind === "t800" && (a.kind === "optimus" || a.kind === "anteater")) return false;
+    if (p.kind === "t800" && (a.kind === "optimus" || a.kind === "anteater" || a.kind === "jesus"))
+      return false;
     if (p.kind === "humvee") {
-      // military only hits T-800 + aliens (+ dragon if in way); ally of anteater
+      // military only hits T-800 + aliens (+ dragon if in way); ally of anteater/jesus
       return (
         a.kind === "optimus" ||
         a.kind === "swarm" ||
@@ -2970,7 +3242,8 @@
         a.kind === "dragon"
       );
     }
-    if (p.kind === "t800") return a.kind !== "optimus" && a.kind !== "anteater";
+    if (p.kind === "t800")
+      return a.kind !== "optimus" && a.kind !== "anteater" && a.kind !== "jesus";
     if (p.kind === "alien") return a.kind !== "swarm" && a.kind !== "ufo";
     return true;
   }
@@ -3267,6 +3540,166 @@
     f.restore();
   }
 
+  function drawDetailedJesus(f, a) {
+    const s = (a.scale || 1) * 1.2;
+    const step = Math.sin(a.stepPhase || 0) * 2;
+    const raise = a.raiseHand || (a.reviveT > 0) ? 1 : 0;
+    const pulse = 0.55 + 0.45 * Math.sin(a.aura || 0);
+    f.save();
+    f.translate(a.x, a.y);
+    // soft holy aura (world space under body)
+    f.globalAlpha = 0.35 * pulse;
+    const ag = f.createRadialGradient(0, 0, 2, 0, 0, 28);
+    ag.addColorStop(0, "rgba(255,240,160,0.9)");
+    ag.addColorStop(1, "rgba(255,200,40,0)");
+    f.fillStyle = ag;
+    f.beginPath();
+    f.arc(0, 0, 28, 0, Math.PI * 2);
+    f.fill();
+    f.globalAlpha = 1;
+    f.rotate(a.angle);
+    f.scale(s, s);
+
+    // shadow
+    f.fillStyle = "rgba(0,0,0,0.25)";
+    f.beginPath();
+    f.ellipse(0, 12, 10, 3, 0, 0, Math.PI * 2);
+    f.fill();
+
+    // legs / sandals
+    f.fillStyle = "#e8e0d0";
+    f.fillRect(-5, 3, 3.5, 9 + step);
+    f.fillRect(1.5, 3, 3.5, 9 - step);
+    f.fillStyle = "#6a4a28";
+    f.fillRect(-5.5, 11 + step, 4, 2);
+    f.fillRect(1, 11 - step, 4, 2);
+
+    // white robe
+    const robe = f.createLinearGradient(-10, -12, 10, 10);
+    robe.addColorStop(0, "#ffffff");
+    robe.addColorStop(0.5, "#f0f0f8");
+    robe.addColorStop(1, "#d8dce8");
+    f.fillStyle = robe;
+    f.beginPath();
+    f.moveTo(-9, -10);
+    f.lineTo(9, -10);
+    f.lineTo(11, 8);
+    f.lineTo(-11, 8);
+    f.closePath();
+    f.fill();
+    // blue sash
+    f.fillStyle = "#3a5a9a";
+    f.fillRect(-9, -2, 18, 3);
+
+    // arms
+    f.fillStyle = "#e8c8a8";
+    // rear arm
+    f.fillRect(-12, -6, 6, 3);
+    // blessing arm raised when reviving
+    if (raise) {
+      f.fillRect(5, -18, 3.5, 14);
+      f.beginPath();
+      f.arc(7, -20, 3, 0, Math.PI * 2);
+      f.fill();
+      // golden glow on hand
+      f.fillStyle = "rgba(255,230,100,0.85)";
+      f.shadowColor = "#ffd700";
+      f.shadowBlur = 12;
+      f.beginPath();
+      f.arc(7, -20, 5, 0, Math.PI * 2);
+      f.fill();
+      f.shadowBlur = 0;
+    } else {
+      f.fillStyle = "#e8c8a8";
+      f.fillRect(6, -5, 8, 3.5);
+    }
+
+    // head
+    f.fillStyle = "#e8c8a8";
+    f.beginPath();
+    f.arc(0, -15, 6.5, 0, Math.PI * 2);
+    f.fill();
+    // hair / beard
+    f.fillStyle = "#5a4028";
+    f.beginPath();
+    f.ellipse(0, -18, 6.5, 4, 0, Math.PI, 0);
+    f.fill();
+    f.fillStyle = "#6a4a30";
+    f.beginPath();
+    f.ellipse(0, -11, 4, 3, 0, 0, Math.PI);
+    f.fill();
+    // calm eyes
+    f.fillStyle = "#2a2018";
+    f.beginPath();
+    f.arc(-2.2, -15.5, 0.9, 0, Math.PI * 2);
+    f.arc(2.2, -15.5, 0.9, 0, Math.PI * 2);
+    f.fill();
+    // gentle smile
+    f.strokeStyle = "#a07050";
+    f.lineWidth = 1;
+    f.beginPath();
+    f.arc(0, -13, 2.2, 0.15, Math.PI - 0.15);
+    f.stroke();
+
+    // golden halo
+    f.strokeStyle = "rgba(255,220,80," + (0.7 + 0.3 * pulse) + ")";
+    f.lineWidth = 2.2;
+    f.shadowColor = "#ffd700";
+    f.shadowBlur = 8 + pulse * 6;
+    f.beginPath();
+    f.ellipse(0, -24, 8, 2.8, 0, 0, Math.PI * 2);
+    f.stroke();
+    f.shadowBlur = 0;
+
+    // small cross on chest
+    f.strokeStyle = "#d4af37";
+    f.lineWidth = 1.5;
+    f.beginPath();
+    f.moveTo(0, -6);
+    f.lineTo(0, 0);
+    f.moveTo(-2.5, -3.5);
+    f.lineTo(2.5, -3.5);
+    f.stroke();
+
+    if (graves.length > 0) {
+      f.fillStyle = "rgba(255,255,200,0.9)";
+      f.font = "bold 7px sans-serif";
+      f.textAlign = "center";
+      f.fillText(String(graves.length), 0, -30);
+    }
+    f.restore();
+  }
+
+  function drawGraves(f) {
+    for (let i = 0; i < graves.length; i++) {
+      const g = graves[i];
+      g.t = (g.t || 0) + 1;
+      const pulse = 0.4 + 0.3 * Math.sin(g.t * 0.08 + i);
+      f.save();
+      f.translate(g.x, g.y);
+      // faint soul glow
+      f.fillStyle = "rgba(180,200,255," + 0.15 * pulse + ")";
+      f.beginPath();
+      f.arc(0, -6, 10, 0, Math.PI * 2);
+      f.fill();
+      // tiny tombstone
+      f.fillStyle = "rgba(90,95,105,0.55)";
+      f.fillRect(-4, -10, 8, 12);
+      f.beginPath();
+      f.arc(0, -10, 4, Math.PI, 0);
+      f.fill();
+      f.strokeStyle = "rgba(200,210,230,0.4)";
+      f.lineWidth = 1;
+      f.beginPath();
+      f.moveTo(0, -14);
+      f.lineTo(0, -6);
+      f.moveTo(-2.5, -10);
+      f.lineTo(2.5, -10);
+      f.stroke();
+      f.restore();
+    }
+  }
+
   function drawDetailedUfo(f, a) {
     const s = (a.scale || 1) * 1.15;
     const bob = Math.sin(a.bob || 0) * 3;
@@ -3516,6 +3949,7 @@
     drawFires(fxCtx);
     drawGlassPanes(fxCtx);
     drawProjectiles(fxCtx);
+    drawGraves(fxCtx);
 
     for (const a of agents) {
       if (a.kind === "swarm") drawDetailedAlien(fxCtx, a);
@@ -3527,6 +3961,7 @@
       else if (a.kind === "ufo") drawDetailedUfo(fxCtx, a);
       else if (a.kind === "dragon") drawDetailedDragon(fxCtx, a);
       else if (a.kind === "anteater") drawDetailedAnteater(fxCtx, a);
+      else if (a.kind === "jesus") drawDetailedJesus(fxCtx, a);
       else drawDetailedAnt(fxCtx, a);
       drawAgentStatus(fxCtx, a);
     }
@@ -4777,6 +5212,10 @@
         soundBite("ant");
         beep(200, 0.06, "triangle", 0.04);
         break;
+      case "jesus":
+        spawnAnt(x, y, "jesus");
+        soundHoly();
+        break;
     }
   }
 
@@ -5235,6 +5674,7 @@
     effects = [];
     fires = [];
     deaths = [];
+    graves = [];
     glassPanes = [];
     flameJets = [];
     iceJets = [];
